@@ -4879,25 +4879,54 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Local Drop / Wi-Fi"
+            "value": "Local Drop (USB / Wi-Fi)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caída Local / Wi-Fi"
+            "value": "Caída Local (USB / Wi-Fi)"
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Queda Local / Wi-Fi"
+            "value": "Queda Local (USB / Wi-Fi)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Queda Local / Wi-Fi"
+            "value": "Queda Local (USB / Wi-Fi)"
+          }
+        }
+      }
+    },
+    "Local USB Ethernet / router drops (%lldx): WAN is fine — check USB-C hub/PD power or cable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local USB Ethernet / router drops (%lldx): WAN is fine — check USB-C hub/PD power or cable."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caídas locales en USB Ethernet / router (%lldx): la WAN está bien — revisa energía PD del hub USB-C o el cable."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quedas locais no adaptador USB / roteador (%lldx): internet estável — verifique energia PD do hub USB-C ou cabo."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quedas locais no adaptador USB / roteador (%lldx): internet estável — verifique energia PD do hub USB-C ou cabo."
           }
         }
       }
@@ -8620,25 +8649,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Simultaneous router drops (%lldx): check local Wi-Fi signal or router."
+            "value": "Local link / router drops (%lldx): check local Wi-Fi signal, USB adapter, or router."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Caídas simultáneas en el router (%lldx): revisa la señal Wi-Fi local o el router."
+            "value": "Caídas en enlace local / router (%lldx): revisa señal Wi-Fi, adaptador USB o router."
           }
         },
         "pt": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quedas simultâneas no roteador (%lldx): verifique sinal Wi-Fi local ou roteador."
+            "value": "Quedas no link local / roteador (%lldx): verifique sinal Wi-Fi, adaptador USB ou roteador."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quedas simultâneas no roteador (%lldx): verifique sinal Wi-Fi local ou roteador."
+            "value": "Quedas no link local / roteador (%lldx): verifique sinal Wi-Fi, adaptador USB ou roteador."
           }
         }
       }

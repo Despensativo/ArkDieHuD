@@ -209,7 +209,7 @@ public struct NetworkProbeSample: Codable, Sendable, Identifiable, Equatable {
 /// Categorized network incident recorded automatically for timeline diagnostics.
 public enum NetworkIncidentKind: String, Codable, Sendable, CaseIterable, Identifiable {
     case ispDrop = "Queda Externa / ISP"
-    case localDrop = "Queda Local / Wi-Fi"
+    case localDrop = "Queda Local (USB / Wi-Fi)"
     case protocolDrop = "Queda de Protocolo"
     case drop = "Pacote Perdido"
     case burst = "Rajada de Perda"

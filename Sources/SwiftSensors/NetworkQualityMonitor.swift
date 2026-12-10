@@ -142,6 +142,7 @@ public actor NetworkQualityMonitor {
 
     // Route & VPN state
     private var pathInterfaceKind: String = "Wi-Fi"
+    private var lastPhysicalInterfaceKind: String?
     private var wiredInterfaceNames: Set<String> = []
     private var wifiInterfaceNames: Set<String> = []
     private var lastRouteInfo: NetworkRouteInfo = .unknown
@@ -302,6 +303,7 @@ public actor NetworkQualityMonitor {
         self.autoFallbackToTCP = false
         self.gatewayICMPFailures = 0
         self.gatewayUseTCPFallback = false
+        self.lastPhysicalInterfaceKind = nil
         self.sessionDownloadBytes = 0
         self.sessionUploadBytes = 0
         self.currentDownloadBps = 0.0
@@ -480,6 +482,10 @@ public actor NetworkQualityMonitor {
         } else {
             effectiveInterfaceKind = self.pathInterfaceKind
         }
+        let previousPhysicalKind = self.lastPhysicalInterfaceKind
+        if effectiveInterfaceKind == "Ethernet" || effectiveInterfaceKind == "Wi-Fi" {
+            self.lastPhysicalInterfaceKind = effectiveInterfaceKind
+        }
 
         let curCounters = ICMPProber.readInterfaceCounters()
         let activeCounterIface: String?
@@ -546,7 +552,15 @@ public actor NetworkQualityMonitor {
         self.activeTransport = outcome.transportUsed
         let targetRTT = outcome.primaryRTTMs
         let isTargetLost = outcome.isPrimaryLost
-        let isGatewayLost = didProbeGateway && (gatewayRTT == nil)
+        let isLocalLinkUnavailable = !didProbeGateway
+            && effectiveInterfaceKind != "Celular"
+            && (
+                updatedRoute.activeInterfaceName == nil
+                || effectiveInterfaceKind == "Desconectado"
+                || effectiveInterfaceKind == "Outra Rede"
+                || (!self.useIPv6Probes && updatedRoute.localIPv4 == nil)
+            )
+        let isGatewayLost = (didProbeGateway && gatewayRTT == nil) || (isTargetLost && isLocalLinkUnavailable)
         let isICMPLost = outcome.probedICMP && outcome.icmpRTTMs == nil
         let isUDPLost = outcome.probedUDP && outcome.udpRTTMs == nil
         let isTCPLost = outcome.probedTCP && outcome.tcpRTTMs == nil
@@ -557,6 +571,9 @@ public actor NetworkQualityMonitor {
             if isGatewayLost {
                 self.gatewayTotalLost += 1
             }
+        } else if isTargetLost && isLocalLinkUnavailable {
+            self.gatewayTotalProbes += 1
+            self.gatewayTotalLost += 1
         }
 
         if isTargetLost {
@@ -567,7 +584,7 @@ public actor NetworkQualityMonitor {
             }
 
             let deltaPrev = self.lastLossDate.map { max(0, now.timeIntervalSince($0)) }
-            self.recordLossEvent(at: now)
+            self.lastLossDate = now
 
             let kind: NetworkIncidentKind
             let details: String
@@ -575,12 +592,16 @@ public actor NetworkQualityMonitor {
                 if isGatewayLost {
                     self.localAndExternalDropCount += 1
                     kind = .localDrop
+                    let localPrefix = effectiveInterfaceKind == "Ethernet"
+                        ? "Adaptador USB / Roteador local"
+                        : "Roteador local"
                     details = self.protocolPreference == .simultaneous
-                        ? "Roteador local (\(activeGateway ?? "")) e todos os protocolos sem resposta"
-                        : "Roteador local (\(activeGateway ?? "")) e alvo externo sem resposta"
+                        ? "\(localPrefix) (\(activeGateway ?? "")) e todos os protocolos sem resposta"
+                        : "\(localPrefix) (\(activeGateway ?? "")) e alvo externo sem resposta"
                 } else {
                     self.ispOnlyDropCount += 1
                     kind = .ispDrop
+                    self.recordLossEvent(at: now)
                     let gwStr = gatewayRTT.map { String(format: "%.1f ms", $0) } ?? "OK"
                     if self.protocolPreference == .simultaneous {
                         if let tcpMs = outcome.tcpRTTMs {
@@ -592,8 +613,21 @@ public actor NetworkQualityMonitor {
                         details = "Roteador OK (\(gwStr)); falha na rota externa (\(self.currentTarget.host))"
                     }
                 }
+            } else if isLocalLinkUnavailable {
+                self.localAndExternalDropCount += 1
+                kind = .localDrop
+                if effectiveInterfaceKind == "Ethernet" {
+                    details = "Adaptador USB Ethernet sem IP/gateway local (renegociando USB / DHCP)"
+                } else if previousPhysicalKind == "Ethernet" {
+                    details = "Adaptador USB Ethernet desconectado ou reiniciando barramento USB"
+                } else if effectiveInterfaceKind == "Wi-Fi" {
+                    details = "Wi-Fi sem IP/gateway local (aguardando DHCP do roteador)"
+                } else {
+                    details = "Sem interface física local ativa (Wi-Fi / Adaptador USB desconectado)"
+                }
             } else {
                 kind = .drop
+                self.recordLossEvent(at: now)
                 details = "Sem resposta de \(self.currentTarget.host)"
             }
 

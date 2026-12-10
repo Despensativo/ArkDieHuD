@@ -453,7 +453,8 @@ const I18N = {
     },
     incidentKinds: {
       "Queda Externa / ISP": "External Drop / ISP",
-      "Queda Local / Wi-Fi": "Local Drop / Wi-Fi",
+      "Queda Local (USB / Wi-Fi)": "Local Drop (USB / Wi-Fi)",
+      "Queda Local / Wi-Fi": "Local Drop (USB / Wi-Fi)",
       "Queda de Protocolo": "Protocol Drop",
       "Pacote Perdido": "Lost Packet",
       "Rajada de Perda": "Loss Burst",
@@ -655,7 +656,8 @@ const I18N = {
     },
     incidentKinds: {
       "Queda Externa / ISP": "Caída Externa / ISP",
-      "Queda Local / Wi-Fi": "Caída Local / Wi-Fi",
+      "Queda Local (USB / Wi-Fi)": "Caída Local (USB / Wi-Fi)",
+      "Queda Local / Wi-Fi": "Caída Local (USB / Wi-Fi)",
       "Queda de Protocolo": "Caída de Protocolo",
       "Pacote Perdido": "Paquete Perdido",
       "Rajada de Perda": "Ráfaga de Pérdida",

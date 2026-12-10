@@ -379,8 +379,11 @@ struct NetworkDiagnosticsView: View {
 
         if self.metrics.localAndExternalDropCount > 0 {
             tint = .red
-            icon = "wifi.exclamationmark"
-            text = L10n.fmt("Simultaneous router drops (%lldx): check local Wi-Fi signal or router.", self.metrics.localAndExternalDropCount)
+            let isWired = self.metrics.route.interfaceKind == "Ethernet" || self.metrics.route.usbEthernetIPv4 != nil
+            icon = isWired ? "network.slash" : "wifi.exclamationmark"
+            text = isWired
+                ? L10n.fmt("Local USB Ethernet / router drops (%lldx): WAN is fine — check USB-C hub/PD power or cable.", self.metrics.localAndExternalDropCount)
+                : L10n.fmt("Simultaneous router drops (%lldx): check local Wi-Fi signal or router.", self.metrics.localAndExternalDropCount)
         } else if self.metrics.ispOnlyDropCount > 0 {
             tint = .orange
             icon = "exclamationmark.triangle.fill"
@@ -575,7 +578,8 @@ struct NetworkDiagnosticsView: View {
         case .ispDrop, .drop:
             return ("exclamationmark.triangle.fill", .red)
         case .localDrop:
-            return ("wifi.exclamationmark", .red)
+            let isWired = self.metrics.route.interfaceKind == "Ethernet" || self.metrics.route.usbEthernetIPv4 != nil
+            return (isWired ? "network.slash" : "wifi.exclamationmark", .red)
         case .protocolDrop:
             return ("bolt.slash.fill", .orange)
         case .burst:
