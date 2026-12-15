@@ -200,6 +200,7 @@ enum TelemetryWebDashboardHTML {
     <h1>ArkDie <span class="hud-tag">HuD</span></h1>
     <span id="routeBadge" class="pill">Connecting...</span>
     <span id="slaBadge" class="pill">--</span>
+    <span id="fpsPreflightBadge" class="pill" style="display:none;">--</span>
   </div>
   <div class="controls">
     <div class="lang-group" role="group" aria-label="Language">
@@ -211,28 +212,12 @@ enum TelemetryWebDashboardHTML {
     <button data-win="3600" class="active">1h</button>
     <button data-win="21600">6h</button>
     <button data-win="86400">24h</button>
+    <a id="sqliteLink" class="btn" href="/api/sqlite" style="border-color:rgba(56,189,248,0.45);color:var(--accent);">SQLite 24h</a>
     <a id="csvLink" class="btn" href="/api/csv?window=3600">Download CSV</a>
   </div>
 </header>
 
 <section class="grid" id="kpiGrid"></section>
-
-<section class="charts">
-  <div class="card chart-card">
-    <h2>
-      <span id="hwChartTitle">Silicon &amp; Power (CPU / GPU / Watts)</span>
-      <span id="hwChartLegend" class="legend">Blue: CPU °C • Orange: GPU °C • Purple: W</span>
-    </h2>
-    <canvas id="hwChart"></canvas>
-  </div>
-  <div class="card chart-card">
-    <h2>
-      <span id="netChartTitle">Network &amp; Drops (Target / UDP / Router)</span>
-      <span id="netChartLegend" class="legend">Blue: Target • Orange: UDP • Green: Router • Red: Drop</span>
-    </h2>
-    <canvas id="netChart"></canvas>
-  </div>
-</section>
 
 <section class="card chart-card" id="fpsChartCard" style="display:none;margin-bottom:18px;">
   <h2>
@@ -251,6 +236,32 @@ enum TelemetryWebDashboardHTML {
   <div id="renderExplainer" style="font-size:11px;color:var(--muted);margin:-2px 0 8px 0;">Highlights in yellow sudden frame-time spikes (ms) and/or VRAM/RAM jumps caused by heavy texture, skin, or nearby entity streaming (ignoring loading screens &lt; 45 FPS).</div>
   <canvas id="renderChart"></canvas>
   <div id="renderEventsStrip" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;"></div>
+</section>
+
+<section class="card chart-card" id="chargingChartCard" style="display:none;margin-bottom:18px;border-color:rgba(52,211,153,0.28);">
+  <h2>
+    <span id="chargingChartTitle" style="color:var(--green);">Live Charging Power (USB-C / Battery / System)</span>
+    <span id="chargingChartLegend" class="legend">Green: USB-C In (W) • Blue: Battery (+/-W) • Purple: System (W)</span>
+  </h2>
+  <div id="chargingSummaryStrip" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:6px 0 12px 0;"></div>
+  <canvas id="chargingChart" style="height:180px;"></canvas>
+</section>
+
+<section class="charts">
+  <div class="card chart-card">
+    <h2>
+      <span id="hwChartTitle">Silicon &amp; Power (CPU / GPU / Watts)</span>
+      <span id="hwChartLegend" class="legend">Blue: CPU °C • Orange: GPU °C • Purple: W</span>
+    </h2>
+    <canvas id="hwChart"></canvas>
+  </div>
+  <div class="card chart-card">
+    <h2>
+      <span id="netChartTitle">Network &amp; Drops (Target / UDP / Router)</span>
+      <span id="netChartLegend" class="legend">Blue: Target • Orange: UDP • Green: Router • Red: Drop</span>
+    </h2>
+    <canvas id="netChart"></canvas>
+  </div>
 </section>
 
 <section class="card">
@@ -308,6 +319,7 @@ enum TelemetryWebDashboardHTML {
   </div>
   <div class="hud-checks" role="group" aria-label="Metal HUD Metrics">
     <label class="hud-chk"><input type="checkbox" data-hud-el="fps" checked> FPS</label>
+    <label class="hud-chk"><input type="checkbox" data-hud-el="frameinterval"> Frame ms</label>
     <label class="hud-chk"><input type="checkbox" data-hud-el="gputime"> GPU ms</label>
     <label class="hud-chk"><input type="checkbox" data-hud-el="fpsgraph"> FPS Graph</label>
     <label class="hud-chk"><input type="checkbox" data-hud-el="frameintervalgraph"> Frame Graph</label>
@@ -320,11 +332,12 @@ enum TelemetryWebDashboardHTML {
   <div class="hud-checks">
     <label class="hud-chk" style="border-color:rgba(52,211,153,0.4);color:var(--green);">
       <input type="checkbox" id="hudStreamWebToggle" checked>
-      <span id="hudStreamWebLabel">Stream FPS to Web Monitor + 24h Log</span>
+      <span id="hudStreamWebLabel">Stream FPS + Charging to Web Monitor + 24h Log</span>
     </label>
   </div>
   <div class="controls" style="margin-bottom:10px;">
     <button id="copyMacCmdBtn" type="button" style="border-color:var(--accent);color:var(--accent);">Copy Mac Command (1-Click)</button>
+    <button id="copyPowerCmdBtn" type="button" style="border-color:var(--green);color:var(--green);">Charging Only (Mac 1-Click)</button>
     <a id="dlWinBtn" class="btn" style="border-color:var(--green);color:var(--green);" href="/download/metal-hud-windows.bat" download>Windows (.bat)</a>
     <a id="dlPyBtn" class="btn" href="/download/arkdiehud_metal_hud.py" download>Python Script (.py)</a>
   </div>
@@ -372,8 +385,33 @@ const I18N = {
     optOpacity60: "Opacity: 60%",
     optOpacity30: "Opacity: 30%",
     optOpacity0: "Invisible (Web Only)",
-    streamWebLabel: "Stream FPS to Web Monitor + 24h Log",
+    streamWebLabel: "Stream FPS + Charging to Web Monitor + 24h Log",
     fpsWaitingHint: "Run --stream-web launcher",
+    chargingPower: "Charger Input",
+    powerWaitingHint: "Run --stream-web / --power-only",
+    chargingChartTitle: "Live Charging Power (USB-C / Battery / System)",
+    chargingChartLegend: "Green: USB-C In (W) • Blue: Battery (+/-W) • Purple: System (W)",
+    copyPowerCmd: "Charging Only (Mac 1-Click)",
+    copiedPowerCmd: "Copied! Paste in Terminal",
+    unplugged: "Unplugged",
+    cyclesUnit: "cycles",
+    thermalLimitBadge: "Thermal Limit!",
+    slowChargerBadge: "Slow Charger",
+    chargingNormalBadge: "Normal",
+    usbInLabel: "USB-C In",
+    pdMaxLabel: "PD / iPad Cap",
+    battNetLabel: "Battery Net",
+    sysLoadLabel: "System Load",
+    lossLabel: "Charger Heat Loss",
+    lossSub: "Converter heat",
+    battTempLabel: "Battery Temp",
+    battTempHot: "Hot! (>38°C)",
+    bypassBadge: "Bypass (System Only)",
+    ipadCapPrefix: "iPad Cap",
+    preflight120OK: "120 Hz Ready",
+    preflightLowPower: "Low Power (60 Hz)",
+    preflightPiP: "PiP Open (may cap 60 Hz)",
+    preflight60Cap: "60 Hz Cap Active",
     gameFPS: "Game FPS",
     gameVRAMRAM: "Game VRAM / RAM",
     fpsChartTitle: "Game FPS History (Avg / Min)",
@@ -478,8 +516,33 @@ const I18N = {
     optOpacity60: "Opacidade: 60%",
     optOpacity30: "Opacidade: 30%",
     optOpacity0: "Invisível (Só Web)",
-    streamWebLabel: "Enviar FPS ao Painel Web + Log 24h",
+    streamWebLabel: "Enviar FPS + Carregamento ao Painel Web + Log 24h",
     fpsWaitingHint: "Aguardando --stream-web",
+    chargingPower: "Carregador USB-C",
+    powerWaitingHint: "Use --stream-web ou --power-only",
+    chargingChartTitle: "Potência de Carregamento Ao Vivo (USB-C / Bateria / Sistema)",
+    chargingChartLegend: "Verde: Entrada USB-C (W) • Azul: Bateria (+/-W) • Roxo: Sistema (W)",
+    copyPowerCmd: "Só Carregamento (Mac 1 Clique)",
+    copiedPowerCmd: "Copiado! Cole no Terminal",
+    unplugged: "Sem cabo",
+    cyclesUnit: "ciclos",
+    thermalLimitBadge: "Limite Térmico!",
+    slowChargerBadge: "Carregador Lento",
+    chargingNormalBadge: "Normal",
+    usbInLabel: "Entrada USB-C",
+    pdMaxLabel: "Teto iPad / PD",
+    battNetLabel: "Bateria",
+    sysLoadLabel: "Sistema",
+    lossLabel: "Perda Térmica",
+    lossSub: "Calor do circuito",
+    battTempLabel: "Temp. Bateria",
+    battTempHot: "Quente! (>38°C)",
+    bypassBadge: "Bypass (Só Sistema)",
+    ipadCapPrefix: "Teto iPad",
+    preflight120OK: "120 Hz Livre",
+    preflightLowPower: "Pouca Energia (60 Hz)",
+    preflightPiP: "PiP Aberto (pode travar 60 Hz)",
+    preflight60Cap: "Tela em 60 Hz",
     gameFPS: "FPS do Jogo",
     gameVRAMRAM: "VRAM / RAM do Jogo",
     fpsChartTitle: "Histórico de FPS do Jogo (Média / Mín)",
@@ -575,8 +638,33 @@ const I18N = {
     optOpacity60: "Opacidad: 60%",
     optOpacity30: "Opacidad: 30%",
     optOpacity0: "Invisible (Solo Web)",
-    streamWebLabel: "Enviar FPS al Monitor Web + Log 24h",
+    streamWebLabel: "Enviar FPS + Carga al Monitor Web + Log 24h",
     fpsWaitingHint: "Esperando --stream-web",
+    chargingPower: "Cargador USB-C",
+    powerWaitingHint: "Usa --stream-web o --power-only",
+    chargingChartTitle: "Potencia de Carga en Vivo (USB-C / Batería / Sistema)",
+    chargingChartLegend: "Verde: Entrada USB-C (W) • Azul: Batería (+/-W) • Púrpura: Sistema (W)",
+    copyPowerCmd: "Solo Carga (Mac 1 Clic)",
+    copiedPowerCmd: "¡Copiado! Pega en Terminal",
+    unplugged: "Sin cable",
+    cyclesUnit: "ciclos",
+    thermalLimitBadge: "¡Límite Térmico!",
+    slowChargerBadge: "Cargador Lento",
+    chargingNormalBadge: "Normal",
+    usbInLabel: "Entrada USB-C",
+    pdMaxLabel: "Límite iPad / PD",
+    battNetLabel: "Batería",
+    sysLoadLabel: "Sistema",
+    lossLabel: "Pérdida Térmica",
+    lossSub: "Calor del circuito",
+    battTempLabel: "Temp. Batería",
+    battTempHot: "¡Caliente! (>38°C)",
+    bypassBadge: "Bypass (Solo Sistema)",
+    ipadCapPrefix: "Tope iPad",
+    preflight120OK: "120 Hz Listo",
+    preflightLowPower: "Bajo Consumo (60 Hz)",
+    preflightPiP: "PiP Abierto (puede limitar 60 Hz)",
+    preflight60Cap: "Pantalla en 60 Hz",
     gameFPS: "FPS del Juego",
     gameVRAMRAM: "VRAM / RAM del Juego",
     fpsChartTitle: "Historial de FPS del Juego (Prom / Mín)",
@@ -681,13 +769,14 @@ let selectedWindow = 3600;
 let lastSnapshot = null;
 let lastBuckets = null;
 let lastRenderStream = null;
+let lastChargingStream = null;
 let lastIncidents = null;
 
 function t() { return I18N[currentLang] || I18N["en"]; }
 
 const HUD_PRESET_MAP = {
   "fps-tiny": ["fps"],
-  "fps-gpu": ["fps", "gputime", "fpsgraph", "frameintervalgraph"],
+  "fps-gpu": ["fps", "frameinterval", "gputime", "fpsgraph", "frameintervalgraph"],
   "minimal": ["fps", "gputime"],
   "full": []
 };
@@ -717,6 +806,10 @@ function getMacLaunchCommand() {
   if (p.opacity !== "") cmd += " --opacity " + p.opacity;
   if (p.streamWeb) cmd += " --stream-web " + window.location.origin;
   return cmd;
+}
+
+function getMacPowerOnlyCommand() {
+  return "curl -fsSL " + window.location.origin + "/download/arkdiehud_metal_hud.py -o /tmp/arkdiehud_metal_hud.py && python3 /tmp/arkdiehud_metal_hud.py --power-only --stream-web " + window.location.origin;
 }
 
 const HUD_PREFS_KEY = "arkdiehud_metal_hud_v1";
@@ -802,6 +895,9 @@ function applyStaticTranslations() {
   document.getElementById("optOpacity0").textContent = s.optOpacity0;
   document.getElementById("hudStreamWebLabel").textContent = s.streamWebLabel;
   document.getElementById("copyMacCmdBtn").textContent = s.copyMacCmd;
+  document.getElementById("copyPowerCmdBtn").textContent = s.copyPowerCmd;
+  document.getElementById("chargingChartTitle").textContent = s.chargingChartTitle;
+  document.getElementById("chargingChartLegend").textContent = s.chargingChartLegend;
   updateMetalHUDControls();
   document.getElementById("dlWinBtn").textContent = s.dlWinBtn;
   document.getElementById("dlPyBtn").textContent = s.dlPyBtn;
@@ -849,6 +945,14 @@ function tempColor(tVal) {
   return "var(--green)";
 }
 
+function battTempColor(tVal) {
+  if (tVal == null) return "var(--muted)";
+  if (tVal >= 42) return "var(--red)";
+  if (tVal >= 38) return "var(--orange)";
+  if (tVal >= 35) return "var(--yellow)";
+  return "var(--green)";
+}
+
 function pingColor(p, lost) {
   if (lost) return "var(--red)";
   if (p == null) return "var(--muted)";
@@ -891,6 +995,44 @@ function renderKPIs(d) {
   const ulSession = net.sessionUploadBytes || 0;
   const totSession = dlSession + ulSession;
   const fStat = d.gameFPS != null ? fpsStatus(d.gameFPS, s) : null;
+  const cp = d.chargingPower || null;
+  const chargerCard = (() => {
+    if (!cp) {
+      return [s.chargingPower, "-- W", s.powerWaitingHint, "var(--muted)"];
+    }
+    if (cp.externalConnected) {
+      const wVal = cp.inputWatts != null ? cp.inputWatts : cp.batteryWatts;
+      const vaPart = (cp.inputVoltageV != null && cp.inputCurrentA != null)
+        ? `${fmt(cp.inputVoltageV, 1)}V × ${fmt(cp.inputCurrentA, 2)}A`
+        : (cp.adapterDescription || "USB-C");
+      const capPart = (cp.controllerMaxWatts != null && cp.adapterMaxWatts != null && cp.controllerMaxWatts < cp.adapterMaxWatts)
+        ? ` • ${s.ipadCapPrefix} ${fmt0(cp.controllerMaxWatts)}W`
+        : (cp.adapterMaxWatts != null ? ` • PD ${fmt0(cp.adapterMaxWatts)}W` : "");
+      const modePart = cp.isThermallyLimited
+        ? ` • ${s.thermalLimitBadge}`
+        : (cp.isBypassMode ? ` • ${s.bypassBadge}` : "");
+      const color = cp.isThermallyLimited
+        ? "var(--orange)"
+        : (cp.isBypassMode ? "var(--accent)" : (cp.isCharging ? "var(--green)" : "var(--accent)"));
+      return [s.chargingPower, wVal != null ? fmt(wVal, 1) + " W" : "-- W", vaPart + capPart + modePart, color];
+    }
+    const batPart = cp.batteryWatts != null
+      ? ` • ${cp.batteryWatts >= 0 ? "+" : ""}${fmt(cp.batteryWatts, 1)}W`
+      : "";
+    return [s.chargingPower, "0.0 W", s.unplugged + batPart, "var(--muted)"];
+  })();
+  const batterySub = (() => {
+    const base = d.isCharging ? s.charging : s.onBattery;
+    if (!cp) return base;
+    const parts = [base];
+    if (cp.batteryWatts != null) {
+      parts.push(`${cp.batteryWatts >= 0 ? "+" : ""}${fmt(cp.batteryWatts, 1)}W`);
+    }
+    if (cp.cycleCount != null) {
+      parts.push(`${cp.cycleCount}c`);
+    }
+    return parts.join(" • ");
+  })();
 
   const cards = [
     ...(d.gameFPS != null ? [
@@ -901,10 +1043,12 @@ function renderKPIs(d) {
     ]),
     ["CPU Die", cpuT != null ? fmt(cpuT, 1) + "°C" : "--", d.cpuSensorName || s.cpuSilicon, tempColor(cpuT)],
     ...(d.gpuTemperature != null ? [["GPU Die", fmt(d.gpuTemperature, 1) + "°C", d.gpuSensorName || s.gpuSilicon, tempColor(d.gpuTemperature)]] : []),
+    ...(d.batteryTemperature != null ? [[s.battTempLabel, fmt(d.batteryTemperature, 1) + "°C", d.batteryTemperature >= 38 ? s.battTempHot : "Gas Gauge", battTempColor(d.batteryTemperature)]] : []),
     [s.cpuLoad, fmt0(d.cpuTotalPercent) + "%", d.topology ? d.topology.totalCores + " " + s.cores : "CPU", d.cpuTotalPercent >= 85 ? "var(--red)" : "var(--accent)"],
     [s.power, d.estimatedWatts != null ? fmt(d.estimatedWatts, 1) + " W" : "--", s.statePrefix + thm, "var(--orange)"],
+    chargerCard,
     [s.ram, fmt(memGB, 1) + " GB", fmt0(memPct) + "% " + s.used, memPct >= 85 ? "var(--red)" : "var(--accent)"],
-    [s.battery, d.batteryPercent != null ? d.batteryPercent + "%" : "--", d.isCharging ? s.charging : s.onBattery, (d.batteryPercent ?? 100) <= 20 ? "var(--red)" : "var(--green)"],
+    [s.battery, d.batteryPercent != null ? d.batteryPercent + "%" : "--", batterySub, (d.batteryPercent ?? 100) <= 20 ? "var(--red)" : "var(--green)"],
     ["Ping / RTT", net.isLastProbeLost ? "DROP" : (net.pingMs != null ? fmt0(net.pingMs) + " ms" : "--"), net.target ? net.target.name : s.target, pingColor(net.pingMs, net.isLastProbeLost)],
     [s.packetLoss, net.isLastProbeLost ? "DROP!" : fmt(lossPct, 1) + "%", (net.totalLostCount || 0) + "p • 120s: " + fmt(net.lossPercent120s, 1) + "%", lossPct > 0 || net.isLastProbeLost ? "var(--red)" : "var(--green)"],
     [s.udpProbe, net.isUDPLastLost ? "DROP" : (net.udpPingMs != null ? fmt0(net.udpPingMs) + " ms" : "--"), (net.udpProbeHost || "1.1.1.1") + ":53", pingColor(net.udpPingMs, net.isUDPLastLost)],
@@ -926,6 +1070,31 @@ function renderKPIs(d) {
     : " " + s.direct;
   document.getElementById("routeBadge").textContent = (route.interfaceKind || "Wi-Fi") + ifaceSuffix + vpnSuffix;
   document.getElementById("slaBadge").textContent = "P50 " + fmt0(net.p50Ms) + "ms • P95 " + fmt0(net.p95Ms) + "ms • P99 " + fmt0(net.p99Ms) + "ms";
+
+  const preBadge = document.getElementById("fpsPreflightBadge");
+  if (preBadge && d.screenMaxFPS != null) {
+    preBadge.style.display = "inline-block";
+    const issues = [];
+    if (d.isLowPowerMode) issues.push(s.preflightLowPower);
+    if (d.isPiPOverlayActive) issues.push(s.preflightPiP);
+    if (!d.isLowPowerMode && d.screenMaxFPS < 90) issues.push(`${d.screenMaxFPS} Hz (${s.preflight60Cap})`);
+    if (issues.length === 0 && d.screenMaxFPS >= 120) {
+      preBadge.textContent = s.preflight120OK;
+      preBadge.style.background = "rgba(52,211,153,0.14)";
+      preBadge.style.borderColor = "rgba(52,211,153,0.35)";
+      preBadge.style.color = "var(--green)";
+    } else if (issues.length === 0) {
+      preBadge.textContent = `${d.screenMaxFPS} Hz`;
+      preBadge.style.background = "rgba(56,189,248,0.14)";
+      preBadge.style.borderColor = "rgba(56,189,248,0.28)";
+      preBadge.style.color = "var(--accent)";
+    } else {
+      preBadge.textContent = issues.join(" • ");
+      preBadge.style.background = d.isLowPowerMode ? "rgba(248,113,113,0.16)" : "rgba(251,146,60,0.16)";
+      preBadge.style.borderColor = d.isLowPowerMode ? "rgba(248,113,113,0.42)" : "rgba(251,146,60,0.42)";
+      preBadge.style.color = d.isLowPowerMode ? "var(--red)" : "var(--orange)";
+    }
+  }
 }
 
 function drawChart(canvasId, seriesList, buckets, dropField) {
@@ -1131,6 +1300,184 @@ function renderAllCharts(buckets) {
   ], buckets, "dropCount");
   drawFPSChart(buckets);
   drawRenderVariationChart(lastRenderStream, buckets);
+  drawChargingChart(lastChargingStream, lastSnapshot ? lastSnapshot.chargingPower : null, buckets);
+}
+
+function drawChargingChart(stream, latest, buckets) {
+  const s = t();
+  const card = document.getElementById("chargingChartCard");
+  const strip = document.getElementById("chargingSummaryStrip");
+  const histPts = (Array.isArray(buckets) ? buckets : [])
+    .filter(b => b.avgChargerInWatts != null || b.avgBatteryNetWatts != null || b.avgSystemLoadWatts != null)
+    .map(b => ({
+      externalConnected: (b.avgChargerInWatts != null && b.avgChargerInWatts > 0.2),
+      isCharging: (b.avgBatteryNetWatts != null && b.avgBatteryNetWatts > 0.2),
+      inputWatts: b.avgChargerInWatts,
+      batteryWatts: b.avgBatteryNetWatts,
+      systemLoadWatts: b.avgSystemLoadWatts,
+      adapterEfficiencyLossWatts: b.avgChargerLossWatts,
+      batteryTemp: b.maxBatteryTemp,
+      updatedAt: b.timestamp
+    }));
+  const useLive = (selectedWindow <= 900 && Array.isArray(stream) && stream.length > 0) || histPts.length === 0;
+  const pts = useLive
+    ? ((Array.isArray(stream) && stream.length > 0) ? stream : (latest ? [latest] : []))
+    : histPts;
+  card.style.display = pts.length > 0 ? "block" : "none";
+  if (pts.length === 0) return;
+
+  const cur = latest || pts[pts.length - 1];
+  const usbVal = cur.externalConnected ? (cur.inputWatts != null ? fmt(cur.inputWatts, 2) + " W" : "-- W") : "0.00 W";
+  const usbSub = cur.externalConnected
+    ? ((cur.inputVoltageV != null && cur.inputCurrentA != null)
+      ? `${fmt(cur.inputVoltageV, 2)}V × ${fmt(cur.inputCurrentA, 2)}A`
+      : (cur.adapterDescription || "USB-C"))
+    : s.unplugged;
+  const usbColor = !cur.externalConnected
+    ? "var(--muted)"
+    : (cur.isThermallyLimited ? "var(--orange)" : "var(--green)");
+
+  const batSign = (cur.batteryWatts != null && cur.batteryWatts >= 0) ? "+" : "";
+  const batVal = cur.batteryWatts != null ? `${batSign}${fmt(cur.batteryWatts, 2)} W` : "-- W";
+  const batSub = (cur.batteryVoltageV != null && cur.batteryCurrentA != null)
+    ? `${fmt(cur.batteryVoltageV, 2)}V × ${fmt(Math.abs(cur.batteryCurrentA), 2)}A`
+    : (cur.isCharging ? s.charging : s.onBattery);
+  const batColor = cur.batteryWatts == null
+    ? "var(--muted)"
+    : (cur.batteryWatts < -0.1 ? "var(--red)" : "var(--accent)");
+
+  const sysVal = cur.systemLoadWatts != null ? fmt(cur.systemLoadWatts, 2) + " W" : "-- W";
+  const hasOverride = cur.externalConnected && cur.controllerMaxWatts != null;
+  const pdVal = hasOverride
+    ? `${fmt0(cur.controllerMaxWatts)} W`
+    : ((cur.externalConnected && cur.adapterMaxWatts != null) ? fmt0(cur.adapterMaxWatts) + " W" : "--");
+  const pdSub = (() => {
+    if (!cur.externalConnected) return s.unplugged;
+    if (hasOverride && cur.adapterMaxWatts != null) {
+      return `PD ${fmt0(cur.adapterMaxWatts)}W • ${s.ipadCapPrefix} ${fmt0(cur.controllerMaxWatts)}W`;
+    }
+    if (cur.adapterVoltageV != null && cur.adapterMaxCurrentA != null) {
+      return `${fmt(cur.adapterVoltageV, 1)}V × ${fmt(cur.adapterMaxCurrentA, 2)}A`;
+    }
+    return cur.adapterDescription || "USB-PD";
+  })();
+
+  const lossVal = cur.adapterEfficiencyLossWatts != null ? fmt(cur.adapterEfficiencyLossWatts, 2) + " W" : "-- W";
+  const liveBatTemp = (lastSnapshot && lastSnapshot.batteryTemperature != null)
+    ? lastSnapshot.batteryTemperature
+    : (cur.batteryTemp ?? null);
+  const lossSub = liveBatTemp != null
+    ? `${s.battTempLabel}: ${fmt(liveBatTemp, 1)}°C`
+    : s.lossSub;
+  const lossColor = (cur.adapterEfficiencyLossWatts != null && cur.adapterEfficiencyLossWatts >= 2.0)
+    ? "var(--orange)"
+    : (liveBatTemp != null && liveBatTemp >= 38 ? "var(--orange)" : "var(--yellow)");
+
+  const statusText = cur.isThermallyLimited
+    ? s.thermalLimitBadge
+    : (cur.isBypassMode
+      ? s.bypassBadge
+      : (cur.slowChargingReason && cur.slowChargingReason > 0
+        ? s.slowChargerBadge
+        : (cur.externalConnected ? s.chargingNormalBadge : s.onBattery)));
+  const statusColor = cur.isThermallyLimited
+    ? "var(--orange)"
+    : (cur.isBypassMode
+      ? "var(--accent)"
+      : (cur.slowChargingReason && cur.slowChargingReason > 0
+        ? "var(--yellow)"
+        : (cur.externalConnected ? "var(--green)" : "var(--muted)")));
+  const cycleVal = cur.cycleCount != null ? `${cur.cycleCount} ${s.cyclesUnit}` : statusText;
+  const cycleSub = cur.cycleCount != null ? statusText : (cur.externalConnected ? "USB-C" : s.unplugged);
+
+  const boxes = [
+    [s.usbInLabel, usbVal, usbSub, usbColor],
+    [s.battNetLabel, batVal, batSub, batColor],
+    [s.sysLoadLabel, sysVal, s.power, "var(--purple)"],
+    [s.pdMaxLabel, pdVal, pdSub, "var(--accent)"],
+    [s.lossLabel, lossVal, lossSub, lossColor],
+    [s.battery, cycleVal, cycleSub, statusColor]
+  ];
+  strip.innerHTML = boxes.map(([lbl, val, sub, col]) =>
+    `<div style="background:#0d121c;border:1px solid var(--border);border-radius:10px;padding:9px 11px;">` +
+    `<div class="label" style="font-size:11px;margin-bottom:2px;">${lbl}</div>` +
+    `<div class="val" style="font-size:19px;color:${col};">${val}</div>` +
+    `<div class="sub" style="font-size:11px;margin-top:2px;">${sub}</div>` +
+    `</div>`
+  ).join("");
+
+  const canvas = document.getElementById("chargingChart");
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 600;
+  const h = 180;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const series = [
+    { key: "inputWatts", color: "#34d399" },
+    { key: "batteryWatts", color: "#38bdf8" },
+    { key: "systemLoadWatts", color: "#a78bfa" }
+  ];
+  let minY = 0;
+  let maxY = 10;
+  for (const ser of series) {
+    for (const p of pts) {
+      const v = p[ser.key];
+      if (v != null && isFinite(v)) {
+        if (v < minY) minY = v;
+        if (v > maxY) maxY = v;
+      }
+    }
+  }
+  maxY = Math.ceil(maxY * 1.15);
+  minY = minY < 0 ? Math.floor(minY * 1.15) : 0;
+  const spanY = Math.max(1, maxY - minY);
+  const padL = 46, padR = 12, padT = 10, padB = 20;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const yOf = v => padT + plotH - ((v - minY) / spanY) * plotH;
+
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#939bb0";
+  ctx.font = "11px monospace";
+  for (let i = 0; i <= 4; i++) {
+    const val = maxY - (spanY * i) / 4;
+    const y = yOf(val);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(val.toFixed(0) + "W", 4, y + 4);
+  }
+  if (minY < 0) {
+    const y0 = yOf(0);
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(w - padR, y0); ctx.stroke();
+  }
+
+  for (const ser of series) {
+    ctx.strokeStyle = ser.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    pts.forEach((p, idx) => {
+      const v = p[ser.key];
+      if (v == null || !isFinite(v)) { started = false; return; }
+      const x = pts.length === 1 ? padL + plotW / 2 : padL + (idx / (pts.length - 1)) * plotW;
+      const y = yOf(v);
+      if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+    });
+    ctx.stroke();
+    if (pts.length === 1) {
+      const v = pts[0][ser.key];
+      if (v != null && isFinite(v)) {
+        ctx.fillStyle = ser.color;
+        ctx.beginPath();
+        ctx.arc(padL + plotW / 2, yOf(v), 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
 }
 
 function buildRenderPoints(liveStream, buckets) {
@@ -1381,6 +1728,13 @@ async function pollSnapshot() {
     lastSnapshot = data;
     document.getElementById("liveDot").classList.remove("offline");
     renderKPIs(data);
+    if (data && data.chargingPower != null) {
+      const cRes = await fetch("/api/charging-stream?window=" + selectedWindow, { cache: "no-store" });
+      if (cRes.ok) {
+        lastChargingStream = await cRes.json();
+      }
+      drawChargingChart(lastChargingStream, data.chargingPower, lastBuckets);
+    }
     if (data && data.gameFPS != null) {
       drawFPSChart(lastBuckets);
       if (selectedWindow <= 900) {
@@ -1398,17 +1752,23 @@ async function pollSnapshot() {
 
 async function pollHistoryAndIncidents() {
   try {
-    const [hRes, iRes, rRes] = await Promise.all([
+    const [hRes, iRes, rRes, cRes] = await Promise.all([
       fetch("/api/history?window=" + selectedWindow, { cache: "no-store" }),
       fetch("/api/incidents", { cache: "no-store" }),
-      fetch("/api/render-stream?window=" + selectedWindow, { cache: "no-store" })
+      fetch("/api/render-stream?window=" + selectedWindow, { cache: "no-store" }),
+      fetch("/api/charging-stream?window=" + selectedWindow, { cache: "no-store" })
     ]);
     if (rRes.ok) {
       lastRenderStream = await rRes.json();
     }
+    if (cRes.ok) {
+      lastChargingStream = await cRes.json();
+    }
     if (hRes.ok) {
       lastBuckets = await hRes.json();
       renderAllCharts(lastBuckets);
+    } else if (lastChargingStream && lastChargingStream.length > 0) {
+      drawChargingChart(lastChargingStream, lastSnapshot ? lastSnapshot.chargingPower : null, lastBuckets);
     }
     if (iRes.ok) {
       lastIncidents = await iRes.json();
@@ -1461,6 +1821,29 @@ document.getElementById("copyMacCmdBtn").addEventListener("click", async () => {
   const btn = document.getElementById("copyMacCmdBtn");
   btn.textContent = t().copiedMacCmd;
   setTimeout(() => { btn.textContent = t().copyMacCmd; }, 2500);
+});
+
+document.getElementById("copyPowerCmdBtn").addEventListener("click", async () => {
+  const cmd = getMacPowerOnlyCommand();
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(cmd);
+    } else {
+      throw new Error("fallback");
+    }
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = cmd;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+  }
+  const btn = document.getElementById("copyPowerCmdBtn");
+  btn.textContent = t().copiedPowerCmd;
+  setTimeout(() => { btn.textContent = t().copyPowerCmd; }, 2500);
 });
 
 document.querySelectorAll("button[data-hud-preset]").forEach(btn => {

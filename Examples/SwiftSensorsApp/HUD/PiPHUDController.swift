@@ -144,7 +144,13 @@ final class PiPHUDController: NSObject {
         return size.width / max(1, size.height)
     }
 
-    private(set) var isPiPActive: Bool = false
+    static private(set) var sharedIsPiPActive: Bool = false
+
+    private(set) var isPiPActive: Bool = false {
+        didSet {
+            Self.sharedIsPiPActive = self.isPiPActive
+        }
+    }
     private(set) var isPiPPossible: Bool = false
     private(set) var isSupported: Bool = AVPictureInPictureController.isPictureInPictureSupported()
     private(set) var latestSnapshot: TelemetrySnapshot = .placeholder

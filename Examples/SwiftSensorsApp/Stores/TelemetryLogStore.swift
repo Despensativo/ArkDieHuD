@@ -19,6 +19,12 @@ struct TelemetryLogBucket: Identifiable, Codable, Sendable {
     let minGameFPS: Double?
     let avgGameVRAMMB: Double?
     let avgGameRAMMB: Double?
+    let maxGameFrameMs: Double?
+    let maxBatteryTemp: Double?
+    let avgChargerInWatts: Double?
+    let avgBatteryNetWatts: Double?
+    let avgSystemLoadWatts: Double?
+    let avgChargerLossWatts: Double?
 }
 
 struct TelemetryLogStatus: Sendable {
@@ -109,8 +115,17 @@ actor TelemetryLogStore {
                 watts, battery_pct, is_charging, thermal_state,
                 ping_ms, icmp_ms, udp_ms, tcp_ms, gateway_ms, jitter_ms,
                 is_lost, is_udp_lost, is_gw_lost, is_vpn, dl_bps, ul_bps, target_host,
-                game_fps, game_vram_mb, game_ram_mb, game_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                game_fps, game_vram_mb, game_ram_mb, game_name,
+                game_frame_ms, screen_max_fps, is_low_power, is_pip_active,
+                battery_temp, charger_ext, charger_in_w, charger_in_v, charger_in_a,
+                battery_net_w, battery_v, battery_a, system_load_w, charger_loss_w,
+                adapter_max_w, controller_max_w, is_bypass, is_charge_thermal_limit, cycle_count,
+                is_icmp_lost, is_tcp_lost, p50_ms, p95_ms, p99_ms, loss_pct_120s,
+                jetsam_rem_mb, net_iface
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            );
             """
 
         var stmt: OpaquePointer?
@@ -122,6 +137,7 @@ actor TelemetryLogStore {
         self.executePragmaOrSQL("BEGIN IMMEDIATE;", on: db)
 
         for snap in batch {
+            let cp = snap.chargingPower
             sqlite3_bind_double(stmt, 1, snap.timestamp.timeIntervalSince1970)
             self.bindOptionalDouble(stmt, index: 2, value: snap.cpuTemperature)
             self.bindOptionalDouble(stmt, index: 3, value: snap.gpuTemperature)
@@ -130,11 +146,7 @@ actor TelemetryLogStore {
             sqlite3_bind_double(stmt, 6, snap.memoryUsedGB)
             sqlite3_bind_double(stmt, 7, snap.memoryUsedPercent)
             self.bindOptionalDouble(stmt, index: 8, value: snap.estimatedWatts)
-            if let bat = snap.batteryPercent {
-                sqlite3_bind_int(stmt, 9, Int32(bat))
-            } else {
-                sqlite3_bind_null(stmt, 9)
-            }
+            self.bindOptionalInt(stmt, index: 9, value: snap.batteryPercent)
             sqlite3_bind_int(stmt, 10, snap.isCharging ? 1 : 0)
 
             self.bindOptionalDouble(stmt, index: 12, value: snap.network.pingMs)
@@ -153,21 +165,51 @@ actor TelemetryLogStore {
             self.bindOptionalDouble(stmt, index: 26, value: snap.gameVRAMMB)
             self.bindOptionalDouble(stmt, index: 27, value: snap.gameRAMMB)
 
+            self.bindOptionalDouble(stmt, index: 29, value: snap.gameFrameTimeMs)
+            sqlite3_bind_int(stmt, 30, Int32(snap.screenMaxFPS))
+            sqlite3_bind_int(stmt, 31, snap.isLowPowerMode ? 1 : 0)
+            sqlite3_bind_int(stmt, 32, snap.isPiPOverlayActive ? 1 : 0)
+            self.bindOptionalDouble(stmt, index: 33, value: snap.batteryTemperature)
+            self.bindOptionalBool(stmt, index: 34, value: cp?.externalConnected)
+            self.bindOptionalDouble(stmt, index: 35, value: cp?.inputWatts)
+            self.bindOptionalDouble(stmt, index: 36, value: cp?.inputVoltageV)
+            self.bindOptionalDouble(stmt, index: 37, value: cp?.inputCurrentA)
+            self.bindOptionalDouble(stmt, index: 38, value: cp?.batteryWatts)
+            self.bindOptionalDouble(stmt, index: 39, value: cp?.batteryVoltageV)
+            self.bindOptionalDouble(stmt, index: 40, value: cp?.batteryCurrentA)
+            self.bindOptionalDouble(stmt, index: 41, value: cp?.systemLoadWatts)
+            self.bindOptionalDouble(stmt, index: 42, value: cp?.adapterEfficiencyLossWatts)
+            self.bindOptionalDouble(stmt, index: 43, value: cp?.adapterMaxWatts)
+            self.bindOptionalDouble(stmt, index: 44, value: cp?.controllerMaxWatts)
+            self.bindOptionalBool(stmt, index: 45, value: cp?.isBypassMode)
+            self.bindOptionalBool(stmt, index: 46, value: cp?.isThermallyLimited)
+            self.bindOptionalInt(stmt, index: 47, value: cp?.cycleCount)
+            sqlite3_bind_int(stmt, 48, snap.network.isICMPLastLost ? 1 : 0)
+            sqlite3_bind_int(stmt, 49, snap.network.isTCPLastLost ? 1 : 0)
+            self.bindOptionalDouble(stmt, index: 50, value: snap.network.p50Ms)
+            self.bindOptionalDouble(stmt, index: 51, value: snap.network.p95Ms)
+            self.bindOptionalDouble(stmt, index: 52, value: snap.network.p99Ms)
+            sqlite3_bind_double(stmt, 53, snap.network.lossPercent120s)
+            self.bindOptionalDouble(stmt, index: 54, value: snap.jetsamLimitRemainingMB)
+
             snap.thermalState.withCString { thermalPtr in
                 snap.network.target.host.withCString { hostPtr in
-                    sqlite3_bind_text(stmt, 11, thermalPtr, -1, nil)
-                    sqlite3_bind_text(stmt, 24, hostPtr, -1, nil)
-                    if let gameName = snap.gameName {
-                        gameName.withCString { gamePtr in
-                            sqlite3_bind_text(stmt, 28, gamePtr, -1, nil)
+                    snap.network.route.interfaceKind.withCString { ifacePtr in
+                        sqlite3_bind_text(stmt, 11, thermalPtr, -1, nil)
+                        sqlite3_bind_text(stmt, 24, hostPtr, -1, nil)
+                        sqlite3_bind_text(stmt, 55, ifacePtr, -1, nil)
+                        if let gameName = snap.gameName {
+                            gameName.withCString { gamePtr in
+                                sqlite3_bind_text(stmt, 28, gamePtr, -1, nil)
+                                _ = sqlite3_step(stmt)
+                            }
+                        } else {
+                            sqlite3_bind_null(stmt, 28)
                             _ = sqlite3_step(stmt)
                         }
-                    } else {
-                        sqlite3_bind_null(stmt, 28)
-                        _ = sqlite3_step(stmt)
+                        sqlite3_reset(stmt)
+                        sqlite3_clear_bindings(stmt)
                     }
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
                 }
             }
         }
@@ -257,7 +299,13 @@ actor TelemetryLogStore {
                    AVG(game_fps),
                    MIN(game_fps),
                    AVG(game_vram_mb),
-                   AVG(game_ram_mb)
+                   AVG(game_ram_mb),
+                   MAX(game_frame_ms),
+                   MAX(battery_temp),
+                   AVG(charger_in_w),
+                   AVG(battery_net_w),
+                   AVG(system_load_w),
+                   AVG(charger_loss_w)
             FROM telemetry_samples
             WHERE ts >= ?
             GROUP BY bkt
@@ -294,7 +342,13 @@ actor TelemetryLogStore {
                 avgGameFPS: self.readOptionalDouble(stmt, col: 13),
                 minGameFPS: self.readOptionalDouble(stmt, col: 14),
                 avgGameVRAMMB: self.readOptionalDouble(stmt, col: 15),
-                avgGameRAMMB: self.readOptionalDouble(stmt, col: 16)
+                avgGameRAMMB: self.readOptionalDouble(stmt, col: 16),
+                maxGameFrameMs: self.readOptionalDouble(stmt, col: 17),
+                maxBatteryTemp: self.readOptionalDouble(stmt, col: 18),
+                avgChargerInWatts: self.readOptionalDouble(stmt, col: 19),
+                avgBatteryNetWatts: self.readOptionalDouble(stmt, col: 20),
+                avgSystemLoadWatts: self.readOptionalDouble(stmt, col: 21),
+                avgChargerLossWatts: self.readOptionalDouble(stmt, col: 22)
             ))
         }
         return result
@@ -310,7 +364,7 @@ actor TelemetryLogStore {
         let outURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SwiftSensors_Telemetria_\(minutes)m.csv")
 
-        let header = "timestamp,cpu_temp_c,gpu_temp_c,peak_temp_c,cpu_pct,ram_used_gb,ram_pct,watts,battery_pct,is_charging,thermal_state,ping_ms,icmp_ms,udp_ms,tcp_ms,gateway_ms,jitter_ms,is_lost,is_udp_lost,is_gw_lost,is_vpn,dl_bps,ul_bps,target_host,game_fps,game_vram_mb,game_ram_mb,game_name\n"
+        let header = "timestamp,cpu_temp_c,gpu_temp_c,peak_temp_c,battery_temp_c,cpu_pct,ram_used_gb,ram_pct,jetsam_rem_mb,watts,battery_pct,is_charging,thermal_state,screen_max_fps,is_low_power,is_pip_active,ping_ms,icmp_ms,udp_ms,tcp_ms,gateway_ms,jitter_ms,p50_ms,p95_ms,p99_ms,loss_pct_120s,is_lost,is_icmp_lost,is_udp_lost,is_tcp_lost,is_gw_lost,is_vpn,net_iface,dl_bps,ul_bps,target_host,game_fps,game_frame_ms,game_vram_mb,game_ram_mb,game_name,charger_ext,charger_in_w,charger_in_v,charger_in_a,battery_net_w,battery_v,battery_a,system_load_w,charger_loss_w,adapter_max_w,controller_max_w,is_bypass,is_charge_thermal_limit,cycle_count\n"
         do {
             try header.write(to: outURL, atomically: true, encoding: .utf8)
         } catch {
@@ -322,11 +376,14 @@ actor TelemetryLogStore {
         _ = try? fileHandle.seekToEnd()
 
         let sql = """
-            SELECT ts, cpu_temp, gpu_temp, peak_temp, cpu_pct, ram_used_gb, ram_pct,
-                   watts, battery_pct, is_charging, thermal_state,
-                   ping_ms, icmp_ms, udp_ms, tcp_ms, gateway_ms, jitter_ms,
-                   is_lost, is_udp_lost, is_gw_lost, is_vpn, dl_bps, ul_bps, target_host,
-                   game_fps, game_vram_mb, game_ram_mb, game_name
+            SELECT ts, cpu_temp, gpu_temp, peak_temp, battery_temp, cpu_pct, ram_used_gb, ram_pct, jetsam_rem_mb,
+                   watts, battery_pct, is_charging, thermal_state, screen_max_fps, is_low_power, is_pip_active,
+                   ping_ms, icmp_ms, udp_ms, tcp_ms, gateway_ms, jitter_ms, p50_ms, p95_ms, p99_ms, loss_pct_120s,
+                   is_lost, is_icmp_lost, is_udp_lost, is_tcp_lost, is_gw_lost, is_vpn, net_iface, dl_bps, ul_bps, target_host,
+                   game_fps, game_frame_ms, game_vram_mb, game_ram_mb, game_name,
+                   charger_ext, charger_in_w, charger_in_v, charger_in_a,
+                   battery_net_w, battery_v, battery_a, system_load_w, charger_loss_w,
+                   adapter_max_w, controller_max_w, is_bypass, is_charge_thermal_limit, cycle_count
             FROM telemetry_samples
             WHERE ts >= ?
             ORDER BY ts ASC;
@@ -346,36 +403,65 @@ actor TelemetryLogStore {
         chunk.reserveCapacity(32_768)
 
         while sqlite3_step(stmt) == SQLITE_ROW {
-            let tsStr = iso.string(from: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0)))
-            let cpuT = self.formatOptionalDouble(stmt, col: 1, decimals: 1)
-            let gpuT = self.formatOptionalDouble(stmt, col: 2, decimals: 1)
-            let peakT = self.formatOptionalDouble(stmt, col: 3, decimals: 1)
-            let cpuPct = String(format: "%.1f", sqlite3_column_double(stmt, 4))
-            let ramGB = String(format: "%.2f", sqlite3_column_double(stmt, 5))
-            let ramPct = String(format: "%.1f", sqlite3_column_double(stmt, 6))
-            let watts = self.formatOptionalDouble(stmt, col: 7, decimals: 2)
-            let bat = sqlite3_column_type(stmt, 8) == SQLITE_NULL ? "" : "\(sqlite3_column_int(stmt, 8))"
-            let chg = sqlite3_column_int(stmt, 9)
-            let thermal = self.readText(stmt, col: 10)
-            let ping = self.formatOptionalDouble(stmt, col: 11, decimals: 2)
-            let icmp = self.formatOptionalDouble(stmt, col: 12, decimals: 2)
-            let udp = self.formatOptionalDouble(stmt, col: 13, decimals: 2)
-            let tcp = self.formatOptionalDouble(stmt, col: 14, decimals: 2)
-            let gw = self.formatOptionalDouble(stmt, col: 15, decimals: 2)
-            let jit = String(format: "%.2f", sqlite3_column_double(stmt, 16))
-            let lost = sqlite3_column_int(stmt, 17)
-            let udpLost = sqlite3_column_int(stmt, 18)
-            let gwLost = sqlite3_column_int(stmt, 19)
-            let vpn = sqlite3_column_int(stmt, 20)
-            let dl = String(format: "%.0f", sqlite3_column_double(stmt, 21))
-            let ul = String(format: "%.0f", sqlite3_column_double(stmt, 22))
-            let host = self.readText(stmt, col: 23).replacingOccurrences(of: ",", with: "_")
-            let gameFPS = self.formatOptionalDouble(stmt, col: 24, decimals: 1)
-            let gameVRAM = self.formatOptionalDouble(stmt, col: 25, decimals: 1)
-            let gameRAM = self.formatOptionalDouble(stmt, col: 26, decimals: 1)
-            let gameName = self.readText(stmt, col: 27).replacingOccurrences(of: ",", with: "_")
-
-            chunk.append("\(tsStr),\(cpuT),\(gpuT),\(peakT),\(cpuPct),\(ramGB),\(ramPct),\(watts),\(bat),\(chg),\(thermal),\(ping),\(icmp),\(udp),\(tcp),\(gw),\(jit),\(lost),\(udpLost),\(gwLost),\(vpn),\(dl),\(ul),\(host),\(gameFPS),\(gameVRAM),\(gameRAM),\(gameName)\n")
+            let fields: [String] = [
+                iso.string(from: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0))),
+                self.formatOptionalDouble(stmt, col: 1, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 2, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 3, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 4, decimals: 1),
+                String(format: "%.1f", sqlite3_column_double(stmt, 5)),
+                String(format: "%.2f", sqlite3_column_double(stmt, 6)),
+                String(format: "%.1f", sqlite3_column_double(stmt, 7)),
+                self.formatOptionalDouble(stmt, col: 8, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 9, decimals: 2),
+                self.formatOptionalInt(stmt, col: 10),
+                "\(sqlite3_column_int(stmt, 11))",
+                self.readText(stmt, col: 12),
+                self.formatOptionalInt(stmt, col: 13),
+                self.formatOptionalInt(stmt, col: 14),
+                self.formatOptionalInt(stmt, col: 15),
+                self.formatOptionalDouble(stmt, col: 16, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 17, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 18, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 19, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 20, decimals: 2),
+                String(format: "%.2f", sqlite3_column_double(stmt, 21)),
+                self.formatOptionalDouble(stmt, col: 22, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 23, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 24, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 25, decimals: 2),
+                "\(sqlite3_column_int(stmt, 26))",
+                self.formatOptionalInt(stmt, col: 27),
+                "\(sqlite3_column_int(stmt, 28))",
+                self.formatOptionalInt(stmt, col: 29),
+                "\(sqlite3_column_int(stmt, 30))",
+                "\(sqlite3_column_int(stmt, 31))",
+                self.readText(stmt, col: 32).replacingOccurrences(of: ",", with: "_"),
+                String(format: "%.0f", sqlite3_column_double(stmt, 33)),
+                String(format: "%.0f", sqlite3_column_double(stmt, 34)),
+                self.readText(stmt, col: 35).replacingOccurrences(of: ",", with: "_"),
+                self.formatOptionalDouble(stmt, col: 36, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 37, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 38, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 39, decimals: 1),
+                self.readText(stmt, col: 40).replacingOccurrences(of: ",", with: "_"),
+                self.formatOptionalInt(stmt, col: 41),
+                self.formatOptionalDouble(stmt, col: 42, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 43, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 44, decimals: 3),
+                self.formatOptionalDouble(stmt, col: 45, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 46, decimals: 3),
+                self.formatOptionalDouble(stmt, col: 47, decimals: 3),
+                self.formatOptionalDouble(stmt, col: 48, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 49, decimals: 2),
+                self.formatOptionalDouble(stmt, col: 50, decimals: 1),
+                self.formatOptionalDouble(stmt, col: 51, decimals: 1),
+                self.formatOptionalInt(stmt, col: 52),
+                self.formatOptionalInt(stmt, col: 53),
+                self.formatOptionalInt(stmt, col: 54),
+            ]
+            chunk.append(fields.joined(separator: ","))
+            chunk.append("\n")
 
             if chunk.utf8.count >= 16_384 {
                 if let data = chunk.data(using: .utf8) {
@@ -390,6 +476,40 @@ actor TelemetryLogStore {
         }
 
         return outURL
+    }
+
+    /// Exports a clean, compacted standalone `.sqlite` copy via `VACUUM INTO`
+    /// (lossless typed binary for SQL, Python, or AI cross-analysis).
+    func exportSQLiteSnapshotFile() -> URL? {
+        self.flushNow()
+        guard let db = self.openDatabaseIfNeeded() else { return nil }
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ArkDieHuD_Telemetria_24h.sqlite")
+        try? FileManager.default.removeItem(at: outURL)
+
+        var stmt: OpaquePointer?
+        var vacuumOK = false
+        if sqlite3_prepare_v2(db, "VACUUM INTO ?;", -1, &stmt, nil) == SQLITE_OK, let stmt {
+            outURL.path.withCString { pathPtr in
+                sqlite3_bind_text(stmt, 1, pathPtr, -1, nil)
+                vacuumOK = (sqlite3_step(stmt) == SQLITE_DONE)
+            }
+            sqlite3_finalize(stmt)
+        }
+
+        if vacuumOK, FileManager.default.fileExists(atPath: outURL.path) {
+            return outURL
+        }
+
+        // Fallback: flush WAL checkpoint and copy the live database file.
+        self.executePragmaOrSQL("PRAGMA wal_checkpoint(TRUNCATE);", on: db)
+        try? FileManager.default.removeItem(at: outURL)
+        do {
+            try FileManager.default.copyItem(at: self.databaseURL, to: outURL)
+            return outURL
+        } catch {
+            return nil
+        }
     }
 
     func clearAllLogs() {
@@ -453,14 +573,73 @@ actor TelemetryLogStore {
                 game_fps REAL,
                 game_vram_mb REAL,
                 game_ram_mb REAL,
-                game_name TEXT
+                game_name TEXT,
+                game_frame_ms REAL,
+                screen_max_fps INTEGER,
+                is_low_power INTEGER,
+                is_pip_active INTEGER,
+                battery_temp REAL,
+                charger_ext INTEGER,
+                charger_in_w REAL,
+                charger_in_v REAL,
+                charger_in_a REAL,
+                battery_net_w REAL,
+                battery_v REAL,
+                battery_a REAL,
+                system_load_w REAL,
+                charger_loss_w REAL,
+                adapter_max_w REAL,
+                controller_max_w REAL,
+                is_bypass INTEGER,
+                is_charge_thermal_limit INTEGER,
+                cycle_count INTEGER,
+                is_icmp_lost INTEGER,
+                is_tcp_lost INTEGER,
+                p50_ms REAL,
+                p95_ms REAL,
+                p99_ms REAL,
+                loss_pct_120s REAL,
+                jetsam_rem_mb REAL,
+                net_iface TEXT
             );
             """
         self.executePragmaOrSQL(schemaSQL, on: handle)
-        self.executePragmaOrSQL("ALTER TABLE telemetry_samples ADD COLUMN game_fps REAL;", on: handle)
-        self.executePragmaOrSQL("ALTER TABLE telemetry_samples ADD COLUMN game_vram_mb REAL;", on: handle)
-        self.executePragmaOrSQL("ALTER TABLE telemetry_samples ADD COLUMN game_ram_mb REAL;", on: handle)
-        self.executePragmaOrSQL("ALTER TABLE telemetry_samples ADD COLUMN game_name TEXT;", on: handle)
+        let migrations = [
+            "game_fps REAL",
+            "game_vram_mb REAL",
+            "game_ram_mb REAL",
+            "game_name TEXT",
+            "game_frame_ms REAL",
+            "screen_max_fps INTEGER",
+            "is_low_power INTEGER",
+            "is_pip_active INTEGER",
+            "battery_temp REAL",
+            "charger_ext INTEGER",
+            "charger_in_w REAL",
+            "charger_in_v REAL",
+            "charger_in_a REAL",
+            "battery_net_w REAL",
+            "battery_v REAL",
+            "battery_a REAL",
+            "system_load_w REAL",
+            "charger_loss_w REAL",
+            "adapter_max_w REAL",
+            "controller_max_w REAL",
+            "is_bypass INTEGER",
+            "is_charge_thermal_limit INTEGER",
+            "cycle_count INTEGER",
+            "is_icmp_lost INTEGER",
+            "is_tcp_lost INTEGER",
+            "p50_ms REAL",
+            "p95_ms REAL",
+            "p99_ms REAL",
+            "loss_pct_120s REAL",
+            "jetsam_rem_mb REAL",
+            "net_iface TEXT",
+        ]
+        for colSpec in migrations {
+            self.executePragmaOrSQL("ALTER TABLE telemetry_samples ADD COLUMN \(colSpec);", on: handle)
+        }
         self.db = handle
         return handle
     }
@@ -483,8 +662,24 @@ actor TelemetryLogStore {
     }
 
     private func bindOptionalDouble(_ stmt: OpaquePointer, index: Int32, value: Double?) {
-        if let value {
+        if let value, value.isFinite {
             sqlite3_bind_double(stmt, index, value)
+        } else {
+            sqlite3_bind_null(stmt, index)
+        }
+    }
+
+    private func bindOptionalInt(_ stmt: OpaquePointer, index: Int32, value: Int?) {
+        if let value {
+            sqlite3_bind_int(stmt, index, Int32(value))
+        } else {
+            sqlite3_bind_null(stmt, index)
+        }
+    }
+
+    private func bindOptionalBool(_ stmt: OpaquePointer, index: Int32, value: Bool?) {
+        if let value {
+            sqlite3_bind_int(stmt, index, value ? 1 : 0)
         } else {
             sqlite3_bind_null(stmt, index)
         }
@@ -497,6 +692,10 @@ actor TelemetryLogStore {
     private func formatOptionalDouble(_ stmt: OpaquePointer, col: Int32, decimals: Int) -> String {
         guard let value = self.readOptionalDouble(stmt, col: col) else { return "" }
         return String(format: "%.\(decimals)f", value)
+    }
+
+    private func formatOptionalInt(_ stmt: OpaquePointer, col: Int32) -> String {
+        sqlite3_column_type(stmt, col) == SQLITE_NULL ? "" : "\(sqlite3_column_int(stmt, col))"
     }
 
     private func readText(_ stmt: OpaquePointer, col: Int32) -> String {

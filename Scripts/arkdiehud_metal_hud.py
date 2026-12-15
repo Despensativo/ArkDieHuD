@@ -30,7 +30,7 @@ PRIORITY_APPS = [
 
 HUD_PRESETS: Dict[str, str] = {
     "fps-tiny": "fps",
-    "fps-gpu": "fps,gputime,fpsgraph,frameintervalgraph",
+    "fps-gpu": "fps,frameinterval,gputime,fpsgraph,frameintervalgraph",
     "minimal": "fps,gputime",
     "fps-only": "fps,fpsgraph",
     "full": "",
@@ -234,6 +234,100 @@ OSTRACE_SNIPPET = (
 )
 
 
+POWER_BRIDGE_SNIPPET = (
+    "import json, sys, time\n"
+    "from pymobiledevice3.lockdown import create_using_tcp, create_using_usbmux\n"
+    "from pymobiledevice3.services.diagnostics import DiagnosticsService\n"
+    "host = sys.argv[1]\n"
+    "udid = sys.argv[2] or None\n"
+    "interval = float(sys.argv[3]) if len(sys.argv) > 3 else 2.5\n"
+    "def connect_ld():\n"
+    "    try:\n"
+    "        return create_using_usbmux(serial=udid) if udid else create_using_usbmux()\n"
+    "    except Exception:\n"
+    "        if host:\n"
+    "            return create_using_tcp(hostname=host, identifier=udid)\n"
+    "        raise\n"
+    "def s64(v):\n"
+    "    if not isinstance(v, (int, float)):\n"
+    "        return None\n"
+    "    iv = int(v)\n"
+    "    return iv - (1 << 64) if iv >= (1 << 63) else iv\n"
+    "prev_tl = None\n"
+    "while True:\n"
+    "    try:\n"
+    "        with DiagnosticsService(connect_ld()) as diag:\n"
+    "            while True:\n"
+    "                info = diag.get_battery() or {}\n"
+    "                ext = bool(info.get('ExternalConnected', False))\n"
+    "                chg = bool(info.get('IsCharging', False))\n"
+    "                ad = info.get('AdapterDetails') if isinstance(info.get('AdapterDetails'), dict) else {}\n"
+    "                pt = info.get('PowerTelemetryData') if isinstance(info.get('PowerTelemetryData'), dict) else {}\n"
+    "                cd = info.get('ChargerData') if isinstance(info.get('ChargerData'), dict) else {}\n"
+    "                pd = info.get('PowerDistribution') if isinstance(info.get('PowerDistribution'), dict) else {}\n"
+    "                ad_v = round(ad['AdapterVoltage'] / 1000.0, 2) if ext and isinstance(ad.get('AdapterVoltage'), (int, float)) else None\n"
+    "                ad_a = round(ad['Current'] / 1000.0, 2) if ext and isinstance(ad.get('Current'), (int, float)) else None\n"
+    "                ad_w = round(float(ad['Watts']), 2) if ext and isinstance(ad.get('Watts'), (int, float)) and ad['Watts'] > 0 else (round(ad_v * ad_a, 2) if ad_v and ad_a else None)\n"
+    "                ctrl_mw = pd.get('IPDWattageOverride') if ext and isinstance(pd.get('IPDWattageOverride'), (int, float)) and pd['IPDWattageOverride'] > 0 else None\n"
+    "                ctrl_w = round(ctrl_mw / 1000.0, 2) if ctrl_mw is not None else None\n"
+    "                ad_desc = str(ad.get('Description') or '').strip()[:64] or None if ext else None\n"
+    "                ad_wl = bool(ad['IsWireless']) if ext and 'IsWireless' in ad else None\n"
+    "                in_w = round(pt['SystemPowerIn'] / 1000.0, 2) if isinstance(pt.get('SystemPowerIn'), (int, float)) else None\n"
+    "                in_v = round(pt['SystemVoltageIn'] / 1000.0, 2) if isinstance(pt.get('SystemVoltageIn'), (int, float)) else None\n"
+    "                in_a = round(pt['SystemCurrentIn'] / 1000.0, 3) if isinstance(pt.get('SystemCurrentIn'), (int, float)) else None\n"
+    "                raw_loss = s64(pt.get('AdapterEfficiencyLoss'))\n"
+    "                loss_w = round(max(0.0, raw_loss / 1000.0), 2) if raw_loss is not None else None\n"
+    "                sys_w = round(pt['SystemLoad'] / 1000.0, 2) if isinstance(pt.get('SystemLoad'), (int, float)) else None\n"
+    "                raw_v = info.get('AppleRawBatteryVoltage') or info.get('Voltage')\n"
+    "                bat_v = round(raw_v / 1000.0, 3) if isinstance(raw_v, (int, float)) else None\n"
+    "                raw_i = s64(info.get('InstantAmperage'))\n"
+    "                if raw_i is None:\n"
+    "                    raw_i = s64(info.get('Amperage'))\n"
+    "                bat_a = round(raw_i / 1000.0, 3) if raw_i is not None else None\n"
+    "                pt_bat_mw = s64(pt.get('BatteryPower'))\n"
+    "                bat_w = round(pt_bat_mw / 1000.0, 2) if pt_bat_mw is not None else (round(bat_v * bat_a, 2) if bat_v is not None and bat_a is not None else None)\n"
+    "                cyc = int(info['CycleCount']) if isinstance(info.get('CycleCount'), int) else None\n"
+    "                curr_tl = cd.get('TimeChargingThermallyLimited') if isinstance(cd.get('TimeChargingThermallyLimited'), (int, float)) else None\n"
+    "                if curr_tl is not None:\n"
+    "                    is_tl = (curr_tl > prev_tl) if prev_tl is not None else (curr_tl > 0)\n"
+    "                    prev_tl = curr_tl\n"
+    "                else:\n"
+    "                    is_tl = None\n"
+    "                slow_r = int(cd['SlowChargingReason']) if isinstance(cd.get('SlowChargingReason'), int) else None\n"
+    "                not_chg_r = int(cd['NotChargingReason']) if isinstance(cd.get('NotChargingReason'), int) else None\n"
+    "                is_bypass = bool(ext and (not chg or (bat_w is not None and abs(bat_w) <= 0.5)) and (in_w is not None and in_w >= 1.0) and (sys_w is not None and sys_w >= 1.0))\n"
+    "                sample = {\n"
+    "                    'externalConnected': ext,\n"
+    "                    'isCharging': chg,\n"
+    "                    'adapterMaxWatts': ad_w,\n"
+    "                    'controllerMaxWatts': ctrl_w,\n"
+    "                    'adapterVoltageV': ad_v,\n"
+    "                    'adapterMaxCurrentA': ad_a,\n"
+    "                    'adapterDescription': ad_desc,\n"
+    "                    'isWireless': ad_wl,\n"
+    "                    'inputWatts': in_w,\n"
+    "                    'inputVoltageV': in_v,\n"
+    "                    'inputCurrentA': in_a,\n"
+    "                    'adapterEfficiencyLossWatts': loss_w,\n"
+    "                    'batteryWatts': bat_w,\n"
+    "                    'batteryVoltageV': bat_v,\n"
+    "                    'batteryCurrentA': bat_a,\n"
+    "                    'systemLoadWatts': sys_w,\n"
+    "                    'cycleCount': cyc,\n"
+    "                    'isBypassMode': is_bypass,\n"
+    "                    'isThermallyLimited': is_tl,\n"
+    "                    'slowChargingReason': slow_r,\n"
+    "                    'notChargingReason': not_chg_r,\n"
+    "                }\n"
+    "                print('POWER_JSON:' + json.dumps(sample), flush=True)\n"
+    "                time.sleep(interval)\n"
+    "    except KeyboardInterrupt:\n"
+    "        break\n"
+    "    except Exception:\n"
+    "        time.sleep(2.0)\n"
+)
+
+
 def python_has_pymobiledevice3(py_bin: str) -> bool:
     try:
         res = subprocess.run(
@@ -353,25 +447,8 @@ def parse_syslog_seconds(line: str) -> float:
     return int(hh) * 3600 + int(mm) * 60 + int(ss) + float("0." + frac)
 
 
-def post_metal_hud_sample(
-    endpoint_url: str,
-    fps: float,
-    frame_time_ms: float,
-    vram_mb: float,
-    ram_mb: float,
-    game_name: str,
-    bundle_id: str,
-) -> None:
-    payload = json.dumps(
-        {
-            "fps": fps,
-            "frameTimeMs": frame_time_ms,
-            "vramMB": vram_mb,
-            "ramMB": ram_mb,
-            "gameName": game_name,
-            "bundleId": bundle_id,
-        }
-    ).encode("utf-8")
+def post_json_payload(endpoint_url: str, payload_obj: dict) -> None:
+    payload = json.dumps(payload_obj).encode("utf-8")
     req = urllib.request.Request(
         endpoint_url,
         data=payload,
@@ -383,6 +460,155 @@ def post_metal_hud_sample(
             resp.read()
     except Exception:
         pass
+
+
+def post_metal_hud_sample(
+    endpoint_url: str,
+    fps: float,
+    frame_time_ms: float,
+    vram_mb: float,
+    ram_mb: float,
+    game_name: str,
+    bundle_id: str,
+) -> None:
+    post_json_payload(
+        endpoint_url,
+        {
+            "fps": fps,
+            "frameTimeMs": frame_time_ms,
+            "vramMB": vram_mb,
+            "ramMB": ram_mb,
+            "gameName": game_name,
+            "bundleId": bundle_id,
+        },
+    )
+
+
+def format_power_sample_line(sample: dict) -> str:
+    ext = sample.get("externalConnected")
+    in_w = sample.get("inputWatts")
+    in_v = sample.get("inputVoltageV")
+    in_a = sample.get("inputCurrentA")
+    bat_w = sample.get("batteryWatts")
+    sys_w = sample.get("systemLoadWatts")
+    pd_w = sample.get("adapterMaxWatts")
+    ctrl_w = sample.get("controllerMaxWatts")
+    loss_w = sample.get("adapterEfficiencyLossWatts")
+    cyc = sample.get("cycleCount")
+    tl = sample.get("isThermallyLimited")
+    bypass = sample.get("isBypassMode")
+
+    parts: List[str] = []
+    if ext:
+        in_str = f"{in_w:.2f} W" if in_w is not None else "-- W"
+        if in_v is not None and in_a is not None:
+            in_str += f" ({in_v:.2f}V x {in_a:.2f}A)"
+        parts.append(f"USB-C: {in_str}")
+        if pd_w is not None and ctrl_w is not None:
+            parts.append(f"PD {pd_w:.0f}W / Teto {ctrl_w:.0f}W")
+        elif pd_w is not None:
+            parts.append(f"PD Max: {pd_w:.0f} W")
+    else:
+        parts.append("Sem carregador")
+    if bat_w is not None:
+        parts.append(f"Bateria: {bat_w:+.2f} W")
+    if sys_w is not None:
+        parts.append(f"Sistema: {sys_w:.2f} W")
+    if loss_w is not None:
+        parts.append(f"Perda: {loss_w:.2f} W")
+    if cyc is not None:
+        parts.append(f"Ciclos: {cyc}")
+    if bypass:
+        parts.append("BYPASS (So Sistema)")
+    if tl:
+        parts.append("LIMITE TERMICO")
+    return "[POWER] " + " | ".join(parts)
+
+
+def resolve_power_bridge_command(
+    udid: Optional[str],
+    stream_web_url: str = "",
+    interval: float = 2.5,
+) -> Optional[List[str]]:
+    pmd_py = ensure_pymobiledevice3_python()
+    if not pmd_py:
+        return None
+    raw_host = urllib.parse.unquote((urllib.parse.urlparse(stream_web_url).hostname or "").strip())
+    tcp_host = "" if raw_host in ("localhost", "127.0.0.1", "::1") else raw_host
+    return [pmd_py, "-u", "-c", POWER_BRIDGE_SNIPPET, tcp_host, udid or "", str(interval)]
+
+
+def run_charging_power_bridge(
+    udid: Optional[str],
+    stream_web_url: Optional[str],
+    stop_event: Optional[threading.Event] = None,
+    verbose: bool = False,
+    max_seconds: Optional[float] = None,
+) -> None:
+    cmd = resolve_power_bridge_command(udid, stream_web_url or "")
+    if not cmd:
+        if verbose:
+            print("[AVISO] pymobiledevice3 nao encontrado para ler potencia de carregamento.")
+        return
+
+    endpoint = (stream_web_url.rstrip("/") + "/api/charging-power") if stream_web_url else None
+    if verbose:
+        if endpoint:
+            print(f"[POWER] Transmitindo potencia de carregamento para {endpoint} (Control+C para encerrar)")
+        else:
+            print("[POWER] Monitorando potencia de carregamento ao vivo (Control+C para encerrar)")
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    timer: Optional[threading.Timer] = None
+    if max_seconds and max_seconds > 0:
+        timer = threading.Timer(max_seconds, proc.terminate)
+        timer.daemon = True
+        timer.start()
+
+    def _watch_stop() -> None:
+        if stop_event is None:
+            return
+        stop_event.wait()
+        if proc.poll() is None:
+            proc.terminate()
+
+    if stop_event is not None:
+        threading.Thread(target=_watch_stop, daemon=True).start()
+
+    try:
+        if proc.stdout is None:
+            return
+        for raw_line in proc.stdout:
+            if stop_event is not None and stop_event.is_set():
+                break
+            if not raw_line.startswith("POWER_JSON:"):
+                continue
+            try:
+                sample = json.loads(raw_line[11:].strip())
+            except json.JSONDecodeError:
+                continue
+            if verbose:
+                print(format_power_sample_line(sample), flush=True)
+            if endpoint:
+                post_json_payload(endpoint, sample)
+    except KeyboardInterrupt:
+        if verbose:
+            print("\n[POWER] Monitoramento de carregamento encerrado.")
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def stream_metal_hud_to_web(
@@ -403,7 +629,13 @@ def stream_metal_hud_to_web(
         print("[OK] O Metal HUD no aparelho continua ativo normalmente.")
         return
 
-    print(f"[WEB] Transmitindo FPS + VRAM + RAM para {endpoint} (Control+C para encerrar)")
+    print(f"[WEB] Transmitindo FPS + VRAM + RAM + Carregamento para {stream_web_url.rstrip('/')} (Control+C para encerrar)")
+    power_stop = threading.Event()
+    threading.Thread(
+        target=run_charging_power_bridge,
+        args=(udid, stream_web_url, power_stop, False, max_seconds),
+        daemon=True,
+    ).start()
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -471,6 +703,7 @@ def stream_metal_hud_to_web(
     except KeyboardInterrupt:
         print("\n[WEB] Transmissao de FPS encerrada.")
     finally:
+        power_stop.set()
         if timer is not None:
             timer.cancel()
         if proc.poll() is None:
@@ -901,7 +1134,8 @@ Opções:
   --align <POS>          Posição: topleft, topright, topcenter, bottomleft, bottomright, ...
   --scale <0.0-1.0>      Tamanho do HUD (ex: 0.14, 0.18, 0.22)
   --opacity <0.0-1.0>    Opacidade do HUD (0 = invisivel na tela, envia FPS so ao Web)
-  --stream-web <URL>     Lê metal-HUD do syslog e envia FPS/VRAM/RAM ao servidor :8787
+  --stream-web <URL>     Lê metal-HUD do syslog e envia FPS/VRAM/RAM + Carregamento ao servidor :8787
+  --power-only           Monitora só potência de carregamento (USB-C W/V/A, PD, Bateria) sem abrir jogo
   --stream-seconds <N>   Encerra transmissão automática após N segundos (opcional)
   --pause                Aguarda ENTER antes de fechar"""
     )
@@ -911,6 +1145,7 @@ def main() -> None:
     show_help = False
     show_devices = False
     list_apps = False
+    power_only = False
     force_pause = False
     cli_device: Optional[str] = None
     cli_bundle: Optional[str] = None
@@ -933,6 +1168,8 @@ def main() -> None:
             show_devices = True
         elif arg == "--list":
             list_apps = True
+        elif arg == "--power-only":
+            power_only = True
         elif arg == "--pause":
             force_pause = True
         elif arg == "--bundle" and i + 1 < len(argv):
@@ -1028,6 +1265,10 @@ def main() -> None:
 
         print(f"[ALVO] Alvo detectado: {label}")
 
+        if power_only:
+            run_charging_power_bridge(target_device, cli_stream_web, None, True, cli_stream_seconds)
+            return
+
         if cli_bundle:
             devicectl_launch(target_device, cli_bundle, cli_bundle, hud_env, cli_stream_web, cli_stream_seconds)
             return
@@ -1058,6 +1299,10 @@ def main() -> None:
     if not ensure_pymobiledevice3():
         print("[ERRO] Instale o Python 3 com `pip install pymobiledevice3` e tente novamente.")
         sys.exit(1)
+
+    if power_only:
+        run_charging_power_bridge(target_device, cli_stream_web, None, True, cli_stream_seconds)
+        return
 
     if cli_bundle:
         pmd_launch_with_tunnel(cli_bundle, cli_bundle, target_device, hud_env, cli_stream_web, cli_stream_seconds)

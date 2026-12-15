@@ -174,6 +174,14 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
     let gameRAMMB: Double?
     let gameName: String?
 
+    // MARK: - Bridged Charger & Power Telemetry (AppleSmartBattery Diagnostics Bridge)
+    let chargingPower: ExternalChargingMetrics?
+
+    // MARK: - Display & ProMotion 120Hz Pre-flight Status
+    let screenMaxFPS: Int
+    let isLowPowerMode: Bool
+    let isPiPOverlayActive: Bool
+
     var memoryUsedPercent: Double {
         guard memoryTotalBytes > 0 else { return 0 }
         return min(100, max(0, (Double(memoryUsedBytes) / Double(memoryTotalBytes)) * 100.0))
@@ -215,6 +223,7 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
         async let slowTask = SlowSnapshotMetricsCache.shared.get(using: sensors)
         async let networkTask = sensors.getNetworkQualityMetrics()
         async let metalHUDTask = ExternalMetalHUDStore.shared.current()
+        async let chargingPowerTask = ExternalChargingStore.shared.current()
 
         let thermals = await thermalTask
         let voltages = await voltageTask
@@ -225,14 +234,22 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
         let (disk, uptime, vmMetrics, threadSummary) = await slowTask
         let network = await networkTask
         let metalHUD = await metalHUDTask
+        let chargingPower = await chargingPowerTask
 
-        let (batteryPercent, isCharging) = await MainActor.run { () -> (Int?, Bool) in
+        let (batteryPercent, isCharging, screenMaxFPS, isLowPowerMode, isPiPOverlayActive) = await MainActor.run { () -> (Int?, Bool, Int, Bool, Bool) in
             UIDevice.current.isBatteryMonitoringEnabled = true
             let level = UIDevice.current.batteryLevel
             let percent = level >= 0 ? Int((level * 100.0).rounded()) : nil
             let state = UIDevice.current.batteryState
             let charging = (state == .charging || state == .full)
-            return (percent, charging)
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let activeScreen = scenes.first(where: {
+                $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
+            })?.screen ?? scenes.first?.screen
+            let maxFPS = activeScreen?.maximumFramesPerSecond ?? 60
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let pipActive = PiPHUDController.sharedIsPiPActive
+            return (percent, charging, maxFPS, lowPower, pipActive)
         }
 
         return build(
@@ -249,7 +266,11 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
             vmMetrics: vmMetrics,
             threadSummary: threadSummary,
             network: network,
-            metalHUD: metalHUD
+            metalHUD: metalHUD,
+            chargingPower: chargingPower,
+            screenMaxFPS: screenMaxFPS,
+            isLowPowerMode: isLowPowerMode,
+            isPiPOverlayActive: isPiPOverlayActive
         )
     }
 
@@ -283,7 +304,11 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
             isMainThreadStarved: false
         ),
         network: NetworkQualityMetrics = .placeholder,
-        metalHUD: ExternalMetalHUDMetrics? = nil
+        metalHUD: ExternalMetalHUDMetrics? = nil,
+        chargingPower: ExternalChargingMetrics? = nil,
+        screenMaxFPS: Int = 60,
+        isLowPowerMode: Bool = false,
+        isPiPOverlayActive: Bool = false
     ) -> TelemetrySnapshot {
         // Filter sane physical sensor readings (°C)
         let validThermals = thermals
@@ -382,7 +407,11 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
             gameFrameTimeMs: metalHUD?.frameTimeMs,
             gameVRAMMB: metalHUD?.vramMB,
             gameRAMMB: metalHUD?.ramMB,
-            gameName: metalHUD?.gameName
+            gameName: metalHUD?.gameName,
+            chargingPower: chargingPower,
+            screenMaxFPS: screenMaxFPS,
+            isLowPowerMode: isLowPowerMode,
+            isPiPOverlayActive: isPiPOverlayActive
         )
     }
 
@@ -428,7 +457,61 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
             gameFrameTimeMs: metalHUD?.frameTimeMs,
             gameVRAMMB: metalHUD?.vramMB,
             gameRAMMB: metalHUD?.ramMB,
-            gameName: metalHUD?.gameName
+            gameName: metalHUD?.gameName,
+            chargingPower: self.chargingPower,
+            screenMaxFPS: self.screenMaxFPS,
+            isLowPowerMode: self.isLowPowerMode,
+            isPiPOverlayActive: self.isPiPOverlayActive
+        )
+    }
+
+    func with(chargingPower: ExternalChargingMetrics?) -> TelemetrySnapshot {
+        TelemetrySnapshot(
+            timestamp: self.timestamp,
+            peakTemperature: self.peakTemperature,
+            peakSensorName: self.peakSensorName,
+            cpuTemperature: self.cpuTemperature,
+            cpuSensorName: self.cpuSensorName,
+            averageTemperature: self.averageTemperature,
+            batteryTemperature: self.batteryTemperature,
+            gpuTemperature: self.gpuTemperature,
+            gpuSensorName: self.gpuSensorName,
+            topThermalSensors: self.topThermalSensors,
+            thermalState: self.thermalState,
+            cpuTotalPercent: self.cpuTotalPercent,
+            cpuUserPercent: self.cpuUserPercent,
+            cpuSystemPercent: self.cpuSystemPercent,
+            topology: self.topology,
+            memoryUsedBytes: self.memoryUsedBytes,
+            memoryTotalBytes: self.memoryTotalBytes,
+            memoryFreeBytes: self.memoryFreeBytes,
+            memoryActiveBytes: self.memoryActiveBytes,
+            memoryWiredBytes: self.memoryWiredBytes,
+            memoryCompressedBytes: self.memoryCompressedBytes,
+            memoryAppAvailableBytes: self.memoryAppAvailableBytes,
+            diskUsedBytes: self.diskUsedBytes,
+            diskTotalBytes: self.diskTotalBytes,
+            diskFreeBytes: self.diskFreeBytes,
+            batteryPercent: self.batteryPercent,
+            isCharging: chargingPower?.isCharging ?? self.isCharging,
+            peakVoltage: self.peakVoltage,
+            totalCurrent: self.totalCurrent,
+            estimatedWatts: self.estimatedWatts,
+            uptimeText: self.uptimeText,
+            dirtyRatio: self.dirtyRatio,
+            jetsamLimitRemainingMB: self.jetsamLimitRemainingMB,
+            activeThreadsCount: self.activeThreadsCount,
+            isJetsamRisk: self.isJetsamRisk,
+            network: self.network,
+            gameFPS: self.gameFPS,
+            gameFrameTimeMs: self.gameFrameTimeMs,
+            gameVRAMMB: self.gameVRAMMB,
+            gameRAMMB: self.gameRAMMB,
+            gameName: self.gameName,
+            chargingPower: chargingPower,
+            screenMaxFPS: self.screenMaxFPS,
+            isLowPowerMode: self.isLowPowerMode,
+            isPiPOverlayActive: self.isPiPOverlayActive
         )
     }
 
@@ -485,6 +568,10 @@ struct TelemetrySnapshot: Codable, Sendable, Equatable {
         gameFrameTimeMs: nil,
         gameVRAMMB: nil,
         gameRAMMB: nil,
-        gameName: nil
+        gameName: nil,
+        chargingPower: nil,
+        screenMaxFPS: 120,
+        isLowPowerMode: false,
+        isPiPOverlayActive: false
     )
 }

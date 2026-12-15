@@ -11,6 +11,30 @@ private struct MetalHUDIngestPayload: Decodable {
     let bundleId: String?
 }
 
+private struct ChargingPowerIngestPayload: Decodable {
+    let externalConnected: Bool
+    let isCharging: Bool
+    let adapterMaxWatts: Double?
+    let controllerMaxWatts: Double?
+    let adapterVoltageV: Double?
+    let adapterMaxCurrentA: Double?
+    let adapterDescription: String?
+    let isWireless: Bool?
+    let inputWatts: Double?
+    let inputVoltageV: Double?
+    let inputCurrentA: Double?
+    let adapterEfficiencyLossWatts: Double?
+    let batteryWatts: Double?
+    let batteryVoltageV: Double?
+    let batteryCurrentA: Double?
+    let systemLoadWatts: Double?
+    let cycleCount: Int?
+    let isBypassMode: Bool?
+    let isThermallyLimited: Bool?
+    let slowChargingReason: Int?
+    let notChargingReason: Int?
+}
+
 /// Lightweight local HTTP/1.1 telemetry server over LAN Wi-Fi or USB (`iproxy 8787 8787`),
 /// letting users monitor live graphs and metrics on PC/Mac without showing the PiP overlay on the iPad.
 actor TelemetryWebServer {
@@ -32,12 +56,14 @@ actor TelemetryWebServer {
     }
 
     private static let maxLiveRenderSamples = 900
+    private static let maxLiveChargingSamples = 600
     private let listenerQueue = DispatchQueue(label: "com.arkdiehud.telemetry.webserver", qos: .utility)
     private var listener: NWListener?
     private(set) var isListening: Bool = false
     private(set) var activePort: UInt16 = TelemetryWebServer.defaultPort
     private var latestSnapshot: TelemetrySnapshot = .placeholder
     private var liveRenderSamples: [ExternalMetalHUDMetrics] = []
+    private var liveChargingSamples: [ExternalChargingMetrics] = []
     private var shouldBeRunning: Bool = false
     private var allowIPv6: Bool = TelemetryWebServer.loadAllowIPv6()
     private var allowUSBEthernet: Bool = TelemetryWebServer.loadAllowUSBEthernet()
@@ -348,6 +374,63 @@ actor TelemetryWebServer {
             encoder.dateEncodingStrategy = .secondsSince1970
             let body = (try? encoder.encode(filtered)) ?? Data("[]".utf8)
             return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+        case "/api/charging-power":
+            guard method == "POST" else {
+                return Self.httpResponse(
+                    status: "405 Method Not Allowed",
+                    contentType: "application/json; charset=utf-8",
+                    body: Data("{\"error\":\"POST required\"}".utf8)
+                )
+            }
+            guard let payload = try? JSONDecoder().decode(ChargingPowerIngestPayload.self, from: requestBody) else {
+                return Self.httpResponse(
+                    status: "400 Bad Request",
+                    contentType: "application/json; charset=utf-8",
+                    body: Data("{\"error\":\"invalid payload\"}".utf8)
+                )
+            }
+            let metrics = ExternalChargingMetrics(
+                externalConnected: payload.externalConnected,
+                isCharging: payload.isCharging,
+                adapterMaxWatts: Self.sanitizeMetric(payload.adapterMaxWatts, range: 0...300),
+                controllerMaxWatts: Self.sanitizeMetric(payload.controllerMaxWatts, range: 0...300),
+                adapterVoltageV: Self.sanitizeMetric(payload.adapterVoltageV, range: 0...60),
+                adapterMaxCurrentA: Self.sanitizeMetric(payload.adapterMaxCurrentA, range: 0...30),
+                adapterDescription: payload.adapterDescription.map { String($0.prefix(64)) },
+                isWireless: payload.isWireless,
+                inputWatts: Self.sanitizeMetric(payload.inputWatts, range: 0...300),
+                inputVoltageV: Self.sanitizeMetric(payload.inputVoltageV, range: 0...60),
+                inputCurrentA: Self.sanitizeMetric(payload.inputCurrentA, range: 0...30),
+                adapterEfficiencyLossWatts: Self.sanitizeMetric(payload.adapterEfficiencyLossWatts, range: 0...100),
+                batteryWatts: Self.sanitizeMetric(payload.batteryWatts, range: -300...300),
+                batteryVoltageV: Self.sanitizeMetric(payload.batteryVoltageV, range: 0...30),
+                batteryCurrentA: Self.sanitizeMetric(payload.batteryCurrentA, range: -50...50),
+                systemLoadWatts: Self.sanitizeMetric(payload.systemLoadWatts, range: 0...300),
+                cycleCount: payload.cycleCount.flatMap { (0...20_000).contains($0) ? $0 : nil },
+                isBypassMode: payload.isBypassMode,
+                isThermallyLimited: payload.isThermallyLimited,
+                slowChargingReason: payload.slowChargingReason,
+                notChargingReason: payload.notChargingReason,
+                updatedAt: Date()
+            )
+            await ExternalChargingStore.shared.update(metrics)
+            self.latestSnapshot = self.latestSnapshot.with(chargingPower: metrics)
+            self.liveChargingSamples.append(metrics)
+            if self.liveChargingSamples.count > Self.maxLiveChargingSamples {
+                self.liveChargingSamples.removeFirst(self.liveChargingSamples.count - Self.maxLiveChargingSamples)
+            }
+            return Self.httpResponse(
+                status: "200 OK",
+                contentType: "application/json; charset=utf-8",
+                body: Data("{\"ok\":true}".utf8)
+            )
+        case "/api/charging-stream":
+            let cutoff = Date().addingTimeInterval(-max(60.0, windowSeconds))
+            let filtered = self.liveChargingSamples.filter { $0.updatedAt >= cutoff }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .secondsSince1970
+            let body = (try? encoder.encode(filtered)) ?? Data("[]".utf8)
+            return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
         case "/", "/index.html":
             let body = Data(TelemetryWebDashboardHTML.indexHTML.utf8)
             return Self.httpResponse(status: "200 OK", contentType: "text/html; charset=utf-8", body: body)
@@ -380,7 +463,13 @@ actor TelemetryWebServer {
                         avgGameFPS: self.latestSnapshot.gameFPS,
                         minGameFPS: self.latestSnapshot.gameFPS,
                         avgGameVRAMMB: self.latestSnapshot.gameVRAMMB,
-                        avgGameRAMMB: self.latestSnapshot.gameRAMMB
+                        avgGameRAMMB: self.latestSnapshot.gameRAMMB,
+                        maxGameFrameMs: self.latestSnapshot.gameFrameTimeMs,
+                        maxBatteryTemp: self.latestSnapshot.batteryTemperature,
+                        avgChargerInWatts: self.latestSnapshot.chargingPower?.inputWatts,
+                        avgBatteryNetWatts: self.latestSnapshot.chargingPower?.batteryWatts,
+                        avgSystemLoadWatts: self.latestSnapshot.chargingPower?.systemLoadWatts,
+                        avgChargerLossWatts: self.latestSnapshot.chargingPower?.adapterEfficiencyLossWatts
                     )
                 }
             }
@@ -413,6 +502,23 @@ actor TelemetryWebServer {
                 contentType: "text/csv; charset=utf-8",
                 extraHeaders: ["Content-Disposition": "attachment; filename=\"ArkDieHuD_Rede.csv\""],
                 body: Data(fallbackCSV.utf8)
+            )
+
+        case "/api/sqlite":
+            if let fileURL = await TelemetryLogStore.shared.exportSQLiteSnapshotFile(),
+               let fileData = try? Data(contentsOf: fileURL),
+               !fileData.isEmpty {
+                return Self.httpResponse(
+                    status: "200 OK",
+                    contentType: "application/x-sqlite3",
+                    extraHeaders: ["Content-Disposition": "attachment; filename=\"ArkDieHuD_Telemetria_24h.sqlite\""],
+                    body: fileData
+                )
+            }
+            return Self.httpResponse(
+                status: "404 Not Found",
+                contentType: "application/json; charset=utf-8",
+                body: Data("{\"error\":\"sqlite unavailable\"}".utf8)
             )
 
         case "/download/metal-hud-mac.command":
@@ -470,6 +576,14 @@ actor TelemetryWebServer {
                 body: Data("Not Found".utf8)
             )
         }
+    }
+
+    private nonisolated static func sanitizeMetric(
+        _ value: Double?,
+        range: ClosedRange<Double>
+    ) -> Double? {
+        guard let value, value.isFinite, range.contains(value) else { return nil }
+        return value
     }
 
     private nonisolated static func httpResponse(
