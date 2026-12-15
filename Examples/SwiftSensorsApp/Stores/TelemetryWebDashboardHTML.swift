@@ -410,7 +410,7 @@ const I18N = {
     ipadCapPrefix: "iPad Cap",
     preflight120OK: "120 Hz Ready",
     preflightLowPower: "Low Power (60 Hz)",
-    preflightPiP: "PiP Open (may cap 60 Hz)",
+    preflightPiP: "PiP Active",
     preflight60Cap: "60 Hz Cap Active",
     gameFPS: "Game FPS",
     gameVRAMRAM: "Game VRAM / RAM",
@@ -541,7 +541,7 @@ const I18N = {
     ipadCapPrefix: "Teto iPad",
     preflight120OK: "120 Hz Livre",
     preflightLowPower: "Pouca Energia (60 Hz)",
-    preflightPiP: "PiP Aberto (pode travar 60 Hz)",
+    preflightPiP: "PiP Ativo",
     preflight60Cap: "Tela em 60 Hz",
     gameFPS: "FPS do Jogo",
     gameVRAMRAM: "VRAM / RAM do Jogo",
@@ -663,7 +663,7 @@ const I18N = {
     ipadCapPrefix: "Tope iPad",
     preflight120OK: "120 Hz Listo",
     preflightLowPower: "Bajo Consumo (60 Hz)",
-    preflightPiP: "PiP Abierto (puede limitar 60 Hz)",
+    preflightPiP: "PiP Activo",
     preflight60Cap: "Pantalla en 60 Hz",
     gameFPS: "FPS del Juego",
     gameVRAMRAM: "VRAM / RAM del Juego",
@@ -1076,20 +1076,20 @@ function renderKPIs(d) {
     preBadge.style.display = "inline-block";
     const issues = [];
     if (d.isLowPowerMode) issues.push(s.preflightLowPower);
-    if (d.isPiPOverlayActive) issues.push(s.preflightPiP);
     if (!d.isLowPowerMode && d.screenMaxFPS < 90) issues.push(`${d.screenMaxFPS} Hz (${s.preflight60Cap})`);
+    const pipSuffix = d.isPiPOverlayActive ? ` • ${s.preflightPiP}` : "";
     if (issues.length === 0 && d.screenMaxFPS >= 120) {
-      preBadge.textContent = s.preflight120OK;
+      preBadge.textContent = s.preflight120OK + pipSuffix;
       preBadge.style.background = "rgba(52,211,153,0.14)";
       preBadge.style.borderColor = "rgba(52,211,153,0.35)";
       preBadge.style.color = "var(--green)";
     } else if (issues.length === 0) {
-      preBadge.textContent = `${d.screenMaxFPS} Hz`;
+      preBadge.textContent = `${d.screenMaxFPS} Hz${pipSuffix}`;
       preBadge.style.background = "rgba(56,189,248,0.14)";
       preBadge.style.borderColor = "rgba(56,189,248,0.28)";
       preBadge.style.color = "var(--accent)";
     } else {
-      preBadge.textContent = issues.join(" • ");
+      preBadge.textContent = issues.join(" • ") + pipSuffix;
       preBadge.style.background = d.isLowPowerMode ? "rgba(248,113,113,0.16)" : "rgba(251,146,60,0.16)";
       preBadge.style.borderColor = d.isLowPowerMode ? "rgba(248,113,113,0.42)" : "rgba(251,146,60,0.42)";
       preBadge.style.color = d.isLowPowerMode ? "var(--red)" : "var(--orange)";
